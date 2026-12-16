@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { FiPause, FiPlay, FiRotateCcw } from 'react-icons/fi';
 import JunctionScene from './scene/JunctionScene';
-import { Badge, Button, Card, Page, Panel, Segmented, inputClass } from '../../shared/ui';
-import { apiFetch } from '../../shared/api';
+import VideoSource from './VideoSource';
+import { Badge, Button, Card, Page, Panel, Segmented } from '../../shared/ui';
+import { apiError, apiFetch } from '../../shared/api';
+import { useAuth } from '../auth';
 import {
     AXIS, FIXED_PLAN, ROADS, YELLOW, activePlan, addAccident, addAmbulance, clearAccident, compare, createSim,
-    priorityAxis, setFlow, stats, websterPlan,
+    priorityAxis, setFlow, setMix, stats, websterPlan,
 } from './sim/signalSim';
+import { MAX_FLOW, loadScenario, roadFlows, roadMixes, saveScenario } from './sim/scenario';
 
 const START_FLOWS = { north: 600, south: 500, east: 200, west: 150 };
 const planFor = (mode, flows) => (mode === 'webster' ? websterPlan(flows) : FIXED_PLAN);
@@ -15,30 +19,51 @@ const snapshot = (sim) => ({
     plan: activePlan(sim), accident: sim.accident && { ...sim.accident },
 });
 
+/** A new simulation of the scenario: road traffic, vehicle mix and any closed road. */
+const buildSim = (mode, flows, scenario) => {
+    const sim = createSim({ flows, plan: planFor(mode, flows), adapt: mode === 'webster', mixes: roadMixes(scenario.roads) });
+    if (scenario.blocked) addAccident(sim, scenario.blocked.road, Infinity);
+    return sim;
+};
+
 const SignalSimPage = () => {
-    const [flows, setFlows] = useState(START_FLOWS);
+    const { user } = useAuth();
+    const [params] = useSearchParams();
+    const [scenario, setScenario] = useState(() => loadScenario(window.localStorage, user?.email));
+    const [flows, setFlows] = useState(() => roadFlows(START_FLOWS, scenario.roads));
     const [mode, setMode] = useState('webster');
     const [speed, setSpeed] = useState(2);
     const [running, setRunning] = useState(true);
-    const [first] = useState(() => createSim({ flows: START_FLOWS, plan: websterPlan(START_FLOWS), adapt: true }));
+    const [first] = useState(() => buildSim('webster', flows, scenario));
     const simRef = useRef(first);
     const [now, setNow] = useState(() => snapshot(first));
-    const [videos, setVideos] = useState([]);
-    const [videoRoad, setVideoRoad] = useState('north');
+    const [videos, setVideos] = useState(null);
+    const [videoError, setVideoError] = useState(null);
 
     const onTick = useCallback(() => setNow(snapshot(simRef.current)), []);
-    const results = useMemo(() => compare(flows), [flows]);
-    const webster = websterPlan(flows);
+    const results = useMemo(
+        () => compare(flows, 1, 900, { mixes: roadMixes(scenario.roads), blocked: scenario.blocked?.road }),
+        [flows, scenario],
+    );
+    // a closed road asks for no green
+    const closed = now.accident?.road;
+    const webster = websterPlan(closed ? { ...flows, [closed]: 0 } : flows);
 
     useEffect(() => {
         apiFetch('/api/videos')
-            .then((res) => (res.ok ? res.json() : []))
-            .then((list) => setVideos(list.filter((v) => v.analysis_summary?.max_vehicles > 0)))
-            .catch(() => {});
+            .then(async (res) => {
+                if (!res.ok) throw new Error(await apiError(res, 'Could not load your videos'));
+                setVideos(await res.json());
+            })
+            .catch((err) => setVideoError(err.message));
     }, []);
 
-    const restart = (nextMode = mode, nextFlows = flows) => {
-        simRef.current = createSim({ flows: nextFlows, plan: planFor(nextMode, nextFlows), adapt: nextMode === 'webster' });
+    useEffect(() => {
+        saveScenario(window.localStorage, user?.email, scenario);
+    }, [scenario, user?.email]);
+
+    const restart = (nextMode = mode, nextFlows = flows, nextScenario = scenario) => {
+        simRef.current = buildSim(nextMode, nextFlows, nextScenario);
         onTick();
     };
 
@@ -46,7 +71,14 @@ const SignalSimPage = () => {
         const next = { ...flows, [road]: value };
         setFlows(next);
         setFlow(simRef.current, road, value);
+        setMix(simRef.current, road, null);
         simRef.current.plan = planFor(mode, next);
+        // a value set by hand is no longer what the video measured
+        if (scenario.roads[road]) {
+            const roads = { ...scenario.roads };
+            delete roads[road];
+            setScenario({ ...scenario, roads });
+        }
     };
 
     const changeMode = (next) => {
@@ -54,16 +86,27 @@ const SignalSimPage = () => {
         restart(next);
     };
 
-    // a rough level from the busiest frame: a clip cannot tell how many pass in an hour
-    const fromVideo = (id) => {
-        const video = videos.find((v) => v.id === id);
-        if (video) changeFlow(videoRoad, Math.min(900, Math.max(100, Math.round(video.analysis_summary.max_vehicles * 4) * 10)));
+    const applyVideo = ({ road, data, blocked }) => {
+        const next = {
+            roads: data ? { ...scenario.roads, [road]: data } : scenario.roads,
+            blocked: blocked || scenario.blocked,
+        };
+        const nextFlows = data ? { ...flows, [road]: data.flow } : flows;
+        setScenario(next);
+        setFlows(nextFlows);
+        restart(mode, nextFlows, next);
+        setRunning(true);
     };
 
     // applies a change to the running simulation and shows it at once
     const act = (change) => {
         change(simRef.current);
         onTick();
+    };
+
+    const clearRoad = () => {
+        act(clearAccident);
+        if (scenario.blocked) setScenario({ ...scenario, blocked: null });
     };
 
     const { signal, plan, accident } = now;
@@ -85,9 +128,9 @@ const SignalSimPage = () => {
                                     {mode === 'webster'
                                         ? `Lane closed. Signals re-timed to N-S ${plan.NS}s, E-W ${plan.EW}s.`
                                         : 'Lane closed. Fixed timing does not react.'}
-                                    {` Clears in ${Math.max(0, Math.ceil(accident.until - now.time))}s.`}
+                                    {Number.isFinite(accident.until) ? ` Clears in ${Math.max(0, Math.ceil(accident.until - now.time))}s.` : ` Closed until you clear it (from ${scenario.blocked?.name}).`}
                                 </span>
-                                <Button variant="secondary" size="sm" className="ml-auto" onClick={() => act(clearAccident)}>Clear now</Button>
+                                <Button variant="secondary" size="sm" className="ml-auto" onClick={clearRoad}>Road is clear</Button>
                             </div>
                         )}
                         <div className="h-[55dvh] min-h-80">
@@ -107,7 +150,7 @@ const SignalSimPage = () => {
                         </div>
                     </Card>
 
-                    <Panel title="Fixed timing against Webster" description="Average wait per vehicle over 15 simulated minutes, same arrivals for both" bodyClassName="p-0">
+                    <Panel title="Fixed timing against Webster" description={`Simulated. Average wait per vehicle over 15 minutes, same arrivals for both${scenario.blocked ? `, ${scenario.blocked.road} road closed throughout and its stuck vehicles included` : ''}`} bodyClassName="p-0">
                         <table className="w-full text-sm">
                             <thead className="text-left text-xs text-muted">
                                 <tr className="border-b border-line">
@@ -161,25 +204,18 @@ const SignalSimPage = () => {
                                         <span className="font-medium capitalize">{road} <span className="font-normal text-muted">({AXIS[road] === 'NS' ? 'N-S' : 'E-W'})</span></span>
                                         <span className="tabular-nums text-muted">{flows[road]}/h, {now.queues[road]} waiting</span>
                                     </span>
-                                    <input type="range" min="0" max="900" step="10" value={flows[road]} onChange={(e) => changeFlow(road, Number(e.target.value))} className="w-full accent-[var(--data)]" />
+                                    <input type="range" min="0" max={MAX_FLOW} step="10" value={flows[road]} onChange={(e) => changeFlow(road, Number(e.target.value))} className="w-full accent-[var(--data)]" />
+                                    {scenario.roads[road] && (
+                                        <span className="block truncate text-xs text-muted">
+                                            Estimated from {scenario.roads[road].source.name} ({scenario.roads[road].source.quality} data quality)
+                                        </span>
+                                    )}
                                 </label>
                             ))}
                         </div>
-                        {videos.length > 0 && (
-                            <div className="mt-4 border-t border-line pt-3">
-                                <div className="mb-1.5 text-xs font-medium text-muted">Estimate one road from an analyzed video</div>
-                                <div className="grid grid-cols-[100px_1fr] gap-2">
-                                    <select className={`${inputClass} capitalize`} value={videoRoad} onChange={(e) => setVideoRoad(e.target.value)} aria-label="Road to set">
-                                        {ROADS.map((road) => <option key={road} value={road}>{road}</option>)}
-                                    </select>
-                                    <select className={inputClass} value="" onChange={(e) => fromVideo(e.target.value)} aria-label="Video to use">
-                                        <option value="">Choose a video</option>
-                                        {videos.map((v) => <option key={v.id} value={v.id}>{v.filename} ({v.analysis_summary.max_vehicles} in view)</option>)}
-                                    </select>
-                                </div>
-                            </div>
-                        )}
                     </Panel>
+
+                    <VideoSource videos={videos} error={videoError} initialVideo={params.get('video')} onApply={applyVideo} />
 
                     <Panel title="Cause an accident" description="A crash in the junction closes that road's lane">
                         <div className="grid grid-cols-2 gap-2">

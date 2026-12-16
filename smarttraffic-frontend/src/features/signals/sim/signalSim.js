@@ -57,11 +57,11 @@ export function websterPlan(flows) {
 }
 
 /** `adapt` lets the signals re-time themselves while an accident blocks a lane. */
-export function createSim({ flows, plan = FIXED_PLAN, seed = 1, priority = true, adapt = false }) {
+export function createSim({ flows, plan = FIXED_PLAN, seed = 1, priority = true, adapt = false, mixes = {} }) {
     const lanes = Object.fromEntries(ROADS.map((road, i) => {
         // each road has its own generator, so arrivals do not depend on the signal plan
         const next = random(seed * 97 + i);
-        return [road, { road, next, vehicles: [], waiting: [], arrival: null }];
+        return [road, { road, next, mix: mixes[road] || MIX, vehicles: [], waiting: [], arrival: null }];
     }));
     const sim = {
         time: 0, flows: { ...flows }, plan: { NS: plan.NS, EW: plan.EW }, priority, adapt, accident: null,
@@ -78,15 +78,19 @@ function gap(sim, lane) {
     return flow > 0 ? -Math.log(1 - lane.next()) * (3600 / flow) : Infinity;
 }
 
+export function setMix(sim, road, mix) {
+    sim.lanes[road].mix = mix || MIX;
+}
+
 export function setFlow(sim, road, flow) {
     sim.flows[road] = flow;
     const lane = sim.lanes[road];
     lane.arrival = sim.time + gap(sim, lane);
 }
 
-function pickType(value) {
+function pickType(mix, value) {
     let total = 0;
-    for (const [type, share] of MIX) {
+    for (const [type, share] of mix) {
         total += share;
         if (value < total) return type;
     }
@@ -103,8 +107,8 @@ export function addAmbulance(sim, road) {
 }
 
 /** A crash inside the junction, on the path of one road. That lane cannot move until it is cleared. */
-export function addAccident(sim, road) {
-    sim.accident = { road, until: sim.time + ACCIDENT_SECONDS };
+export function addAccident(sim, road, seconds = ACCIDENT_SECONDS) {
+    sim.accident = { road, until: sim.time + seconds };
 }
 
 export function clearAccident(sim) {
@@ -161,7 +165,7 @@ function accelerate(v, distance, speed) {
 
 function stepLane(sim, lane) {
     if (sim.time >= lane.arrival) {
-        lane.waiting.push(newVehicle(sim, pickType(lane.next())));
+        lane.waiting.push(newVehicle(sim, pickType(lane.mix, lane.next())));
         lane.arrival += gap(sim, lane);
     }
     const last = lane.vehicles.at(-1);
@@ -231,11 +235,13 @@ export function stats(sim) {
 }
 
 /** Runs the same traffic under fixed timing and under Webster's plan. */
-export function compare(flows, seed = 1, seconds = 900) {
-    const run = (plan) => {
-        const sim = createSim({ flows, plan, seed });
+export function compare(flows, seed = 1, seconds = 900, { mixes, blocked } = {}) {
+    const run = (plan, adapt) => {
+        const sim = createSim({ flows, plan, seed, mixes, adapt });
+        if (blocked) addAccident(sim, blocked, Infinity);
         advance(sim, seconds);
-        return { plan, ...stats(sim) };
+        // the plan actually in force, which differs while a road is closed
+        return { plan: activePlan(sim), ...stats(sim) };
     };
-    return { fixed: run(FIXED_PLAN), webster: run(websterPlan(flows)) };
+    return { fixed: run(FIXED_PLAN, false), webster: run(websterPlan(flows), true) };
 }

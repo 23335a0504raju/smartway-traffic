@@ -1,9 +1,10 @@
+import { Link } from 'react-router-dom';
 import { Badge } from '../../shared/ui';
 
 const HEADINGS = { down: 'Moving down the picture', up: 'Moving up the picture', left: 'Moving left', right: 'Moving right' };
 const TONES = { good: 'success', fair: 'warning', low: 'danger' };
 
-const CountResults = ({ traffic }) => (
+const CountResults = ({ traffic, videoId }) => (
     <div className="space-y-3">
         <p className="text-sm">
             <Badge>Video-derived</Badge> <span className="text-muted">Counted over {traffic.seconds} seconds of footage.</span>
@@ -38,6 +39,9 @@ const CountResults = ({ traffic }) => (
         </div>
         {traffic.warnings.map((warning) => <p key={warning} className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning">{warning}</p>)}
         <p className="text-xs text-muted">The hourly figure assumes the whole hour looks like this clip. The range covers chance only, not rush hour against night.</p>
+        {Object.values(traffic.directions).some((d) => d.total > 0) && (
+            <Link to={`/signals?video=${videoId}`} className="inline-block text-sm font-medium underline">Use these results in the signal simulator</Link>
+        )}
     </div>
 );
 

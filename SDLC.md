@@ -58,6 +58,10 @@ The browser cannot write these numbers, and each admin has a daily limit.
 Runs entirely in the browser with its own traffic model. Signal control methods are compared on
 identical, seeded arrivals.
 
+A counted direction can be loaded into one road: the hourly estimate becomes its arrival rate (capped at
+1800, what one lane takes) and the counted categories its vehicle mix (bicycles behave as motorcycles).
+The scenario is kept in the browser, per account.
+
 ## 4. Data
 
 | Table | Holds |

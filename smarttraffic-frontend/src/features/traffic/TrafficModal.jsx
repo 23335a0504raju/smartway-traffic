@@ -60,7 +60,7 @@ const TrafficModal = ({ video, onClose, onChanged }) => {
             {running && <><Loading label="Counting vehicles..." /><p className="text-center text-xs text-muted">This can take several minutes on a free server. You can close this window.</p></>}
             {!running && traffic?.status === 'failed' && <p className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{traffic.error}</p>}
             {drawing && (frame ? <LinePicker frame={frame} line={line} onChange={setLine} /> : !error && <Loading label="Loading the first frame..." />)}
-            {done && !drawing && <CountResults traffic={traffic} />}
+            {done && !drawing && <CountResults traffic={traffic} videoId={video.id} />}
         </Modal>
     );
 };
