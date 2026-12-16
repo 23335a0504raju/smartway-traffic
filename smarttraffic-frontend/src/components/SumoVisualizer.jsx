@@ -766,8 +766,8 @@ const SumoVisualizer = ({ geometry, vehicles, junctions, onTelemetry }) => {
     }, [geometry]);
 
     return (
-        <div className="bg-[#0f172a] rounded-2xl overflow-hidden border border-gray-800 shadow-2xl">
-            <div className="p-4 bg-[#1e293b] border-b border-gray-700 flex flex-wrap justify-between items-center gap-3">
+        <div className="bg-surface rounded-2xl overflow-hidden border border-line shadow-2xl">
+            <div className="p-4 bg-surface border-b border-line flex flex-wrap justify-between items-center gap-3">
                <div className="flex items-center gap-3">
                     <button 
                         onClick={togglePlay}
@@ -777,26 +777,26 @@ const SumoVisualizer = ({ geometry, vehicles, junctions, onTelemetry }) => {
                     </button>
                     <button 
                         onClick={resetSimulation}
-                        className="p-2 rounded-lg bg-gray-800 text-gray-400 hover:text-white transition-colors"
+                        className="p-2 rounded-lg bg-surface-2 text-muted hover:text-fg transition-colors"
                         title="Reset Simulation"
                     >
                         <FiRotateCcw size={18} />
                     </button>
-                    <div className="h-6 w-px bg-gray-700 mx-1"></div>
-                    <div className="flex gap-1 bg-gray-800 p-1 rounded-lg">
+                    <div className="h-6 w-px bg-surface-2 mx-1"></div>
+                    <div className="flex gap-1 bg-surface-2 p-1 rounded-lg">
                         {[1, 2, 5, 10].map(mult => (
                             <button
                                 key={mult}
                                 onClick={() => setSpeedMultiplier(mult)}
-                                className={`px-3 py-1 rounded text-xs font-bold font-mono transition-colors ${speedMultiplier === mult ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`}
+                                className={`px-3 py-1 rounded text-xs font-bold font-mono transition-colors ${speedMultiplier === mult ? 'bg-brand text-brand-fg' : 'text-muted hover:bg-surface-2'}`}
                             >
                                 {mult}x
                             </button>
                         ))}
                     </div>
-                    <div className="h-6 w-px bg-gray-700 mx-1"></div>
-                    <div className="flex items-center gap-2 bg-gray-800 px-3 py-1.5 rounded-lg border border-gray-700">
-                        <span className="text-xs text-gray-400 font-bold tracking-widest">ZOOM</span>
+                    <div className="h-6 w-px bg-surface-2 mx-1"></div>
+                    <div className="flex items-center gap-2 bg-surface-2 px-3 py-1.5 rounded-lg border border-line">
+                        <span className="text-xs text-muted font-bold tracking-widest">ZOOM</span>
                         <input 
                             type="range" 
                             min="1" 
@@ -804,23 +804,23 @@ const SumoVisualizer = ({ geometry, vehicles, junctions, onTelemetry }) => {
                             step="0.5" 
                             value={zoomLevel}
                             onChange={(e) => setZoomLevel(parseFloat(e.target.value))}
-                            className="w-24 h-1.5 bg-gray-600 rounded-lg appearance-none cursor-pointer hover:bg-blue-500 transition-colors"
+                            className="w-24 h-1.5 bg-surface-2 rounded-lg appearance-none cursor-pointer hover:bg-brand transition-colors"
                         />
-                        <span className="text-xs text-blue-400 font-mono w-6 text-right">{zoomLevel}x</span>
+                        <span className="text-xs text-fg font-mono w-6 text-right">{zoomLevel}x</span>
                     </div>
                </div>
                
-               <div className="flex items-center gap-5 bg-gray-900/50 px-4 py-1.5 rounded-full">
-                    <div className="text-sm font-mono text-gray-400">
-                        TIME <span className="text-white ml-2 text-xl font-bold">{Math.floor(simTime / 60).toString().padStart(2, '0')}:{(simTime % 60).toString().padStart(2, '0')}</span>
+               <div className="flex items-center gap-5 bg-surface-2 px-4 py-1.5 rounded-full">
+                    <div className="text-sm font-mono text-muted">
+                        TIME <span className="text-fg ml-2 text-xl font-bold">{Math.floor(simTime / 60).toString().padStart(2, '0')}:{(simTime % 60).toString().padStart(2, '0')}</span>
                     </div>
-                    <div className="text-sm font-mono text-gray-400">
-                        ACTIVE <span className="text-emerald-400 ml-2 text-xl font-bold">{engineState.current.activeVehicles.length}</span> / {vehicles.length}
+                    <div className="text-sm font-mono text-muted">
+                        ACTIVE <span className="text-success ml-2 text-xl font-bold">{engineState.current.activeVehicles.length}</span> / {vehicles.length}
                     </div>
                </div>
             </div>
 
-            <div className="w-full bg-[#0a2f1f] relative" style={{ minHeight: '680px' }}>
+            <div className="w-full bg-[#0a2f1f] relative">
                 <canvas 
                     ref={canvasRef} 
                     width={1800} 
@@ -829,23 +829,23 @@ const SumoVisualizer = ({ geometry, vehicles, junctions, onTelemetry }) => {
                 />
             </div>
             
-            <div className="absolute bottom-6 left-6 flex gap-4 p-2.5 bg-gray-900/80 backdrop-blur-md rounded-xl border border-gray-700 z-10 shadow-xl">
-                <div className="flex items-center gap-2"><div className="w-4 h-2 rounded-sm bg-yellow-400"></div><span className="text-xs text-gray-300">Car</span></div>
-                <div className="flex items-center gap-2"><div className="w-5 h-2 rounded-sm bg-blue-500"></div><span className="text-xs text-gray-300">Truck</span></div>
-                <div className="flex items-center gap-2"><div className="w-5 h-2 rounded-sm bg-orange-500"></div><span className="text-xs text-gray-300">Bus</span></div>
-                <div className="flex items-center gap-2"><div className="w-2 h-1.5 rounded-sm bg-purple-400"></div><span className="text-xs text-gray-300">Moto</span></div>
-                <div className="w-px h-4 bg-gray-700 mx-1"></div>
-                <div className="flex items-center gap-2"><div className="w-4 h-2 rounded-sm bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]"></div><span className="text-xs font-bold text-red-400">Emergency</span></div>
+            <div className="absolute bottom-6 left-6 flex gap-4 p-2.5 bg-surface-2 backdrop-blur-md rounded-xl border border-line z-10 shadow-xl">
+                <div className="flex items-center gap-2"><div className="w-4 h-2 rounded-sm bg-yellow-400"></div><span className="text-xs text-fg">Car</span></div>
+                <div className="flex items-center gap-2"><div className="w-5 h-2 rounded-sm bg-brand"></div><span className="text-xs text-fg">Truck</span></div>
+                <div className="flex items-center gap-2"><div className="w-5 h-2 rounded-sm bg-orange-500"></div><span className="text-xs text-fg">Bus</span></div>
+                <div className="flex items-center gap-2"><div className="w-2 h-1.5 rounded-sm bg-purple-400"></div><span className="text-xs text-fg">Moto</span></div>
+                <div className="w-px h-4 bg-surface-2 mx-1"></div>
+                <div className="flex items-center gap-2"><div className="w-4 h-2 rounded-sm bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]"></div><span className="text-xs font-bold text-danger">Emergency</span></div>
             </div>
             
             {dashboardData.length > 0 && (
-                <div className="p-5 border-t border-gray-800 bg-[#0f172a]">
-                    <h3 className="text-white font-bold text-lg mb-4 flex items-center gap-2">
-                        <span className="w-2 h-6 bg-blue-500 rounded-sm"></span> Active Intersection Diagnostics
+                <div className="p-5 border-t border-line bg-surface">
+                    <h3 className="text-fg font-bold text-lg mb-4 flex items-center gap-2">
+                        <span className="w-2 h-6 bg-brand rounded-sm"></span> Active Intersection Diagnostics
                     </h3>
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                         {dashboardData.map((row) => (
-                            <div key={row.edgeId} className="bg-[#1e293b] rounded-xl p-4 border border-gray-700 shadow-lg relative overflow-hidden transition-all hover:scale-[1.02]">
+                            <div key={row.edgeId} className="bg-surface rounded-xl p-4 border border-line shadow-lg relative overflow-hidden transition-all hover:scale-[1.02]">
                                 <div className={`absolute top-0 left-0 w-full h-1.5 ${
                                     row.signal === 'green' ? 'bg-green-500 shadow-[0_0_12px_rgba(34,197,94,0.9)]' :
                                     row.signal === 'yellow' ? 'bg-yellow-400' :
@@ -853,20 +853,20 @@ const SumoVisualizer = ({ geometry, vehicles, junctions, onTelemetry }) => {
                                 }`}></div>
                                 <div className="flex justify-between items-start mt-1 mb-3">
                                     <div>
-                                        <div className="text-gray-400 text-xs font-mono font-bold tracking-widest">{row.dir} AXIS</div>
-                                        <div className="text-white font-bold text-lg">{row.dirName}</div>
+                                        <div className="text-muted text-xs font-mono font-bold tracking-widest">{row.dir} AXIS</div>
+                                        <div className="text-fg font-bold text-lg">{row.dirName}</div>
                                     </div>
                                     <div className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                                        row.signal === 'green' ? 'bg-green-500/20 text-green-400 border border-green-500/50' :
+                                        row.signal === 'green' ? 'bg-green-500/20 text-success border border-green-500/50' :
                                         row.signal === 'yellow' ? 'bg-yellow-500/20 text-yellow-400 border border-yellow-500/50' :
-                                        'bg-red-500/20 text-red-400 border border-red-500/50'
+                                        'bg-red-500/20 text-danger border border-red-500/50'
                                     }`}>
                                         {row.signal}
                                     </div>
                                 </div>
-                                <div className="flex justify-between items-center bg-gray-900/50 p-3 rounded-lg border border-gray-800">
-                                    <span className="text-gray-400 text-xs font-bold tracking-widest">VEHICLE DENSITY</span>
-                                    <span className="text-3xl font-bold font-mono text-emerald-400">{row.count}</span>
+                                <div className="flex justify-between items-center bg-surface-2 p-3 rounded-lg border border-line">
+                                    <span className="text-muted text-xs font-bold tracking-widest">VEHICLE DENSITY</span>
+                                    <span className="text-3xl font-bold font-mono text-success">{row.count}</span>
                                 </div>
                             </div>
                         ))}

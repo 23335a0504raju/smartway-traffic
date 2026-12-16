@@ -9,7 +9,7 @@ import uuid
 import zipfile
 import shutil
 import sumo_parser
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -37,14 +37,24 @@ except ImportError:
 
 load_dotenv()
 
-app = FastAPI(title="SmartWay Traffic AI Engine")
+import security  # noqa: E402  (reads env, so it must come after load_dotenv)
+
+app = FastAPI(title="SmartWay Traffic AI Engine", docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def require_internal_secret(request: Request, call_next):
+    if request.url.path not in security.PUBLIC_PATHS and not security.has_internal_secret(
+        request.headers.get("x-internal-secret")
+    ):
+        return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=security.ALLOWED_ORIGINS,
+    allow_methods=["GET"],
 )
 
 # =========================
@@ -254,6 +264,8 @@ def get_state():
 def process_video(req: ProcessRequest):
     if detector is None:
         raise HTTPException(503, "AI model not loaded. Check server logs for model load errors.")
+    if not security.is_stored_name(req.filename):
+        raise HTTPException(400, "Invalid filename")
     path = get_upload_path(req.filename)
     if not os.path.exists(path):
         raise HTTPException(404, "File not found")
@@ -262,14 +274,15 @@ def process_video(req: ProcessRequest):
     return {"status": "success", "summary": summary}
 
 @app.get("/api/live-detect-sse/")
-async def live_sse(file: str):
-    if file.startswith("stored:"):
-        file = get_upload_path(file.replace("stored:", ""))
+async def live_sse(file: str, exp: int, sig: str):
+    if not security.is_stored_name(file) or not security.valid_ticket(file, exp, sig):
+        raise HTTPException(403, "Invalid or expired stream link")
 
-    if not os.path.exists(file):
+    path = get_upload_path(file)
+    if not os.path.isfile(path):
         return EventSourceResponse(iter([{"data": json.dumps({"error": "File not found"})}]))
 
-    return EventSourceResponse(generate_frames(file))
+    return EventSourceResponse(generate_frames(path))
 
 # =========================
 # SUMO Routes
@@ -316,7 +329,12 @@ async def handle_sumo_upload(file: UploadFile = File(...)):
     extract_dir = os.path.join(os.path.dirname(__file__), "sumo_uploads", session_id)
     os.makedirs(extract_dir, exist_ok=True)
     
-    zip_path = os.path.join(extract_dir, file.filename)
+    # Fixed name: the client's filename is never used to build a path.
+    zip_path = os.path.join(extract_dir, "upload.zip")
+
+    if file.size is not None and file.size > security.MAX_ZIP_BYTES:
+        shutil.rmtree(extract_dir)
+        raise HTTPException(413, "ZIP file is too large")
     
     # Save the upload
     with open(zip_path, "wb") as buffer:
@@ -325,10 +343,17 @@ async def handle_sumo_upload(file: UploadFile = File(...)):
     # Extract the ZIP
     try:
         with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-            zip_ref.extractall(extract_dir)
+            problem = security.zip_problem(zip_ref)
+            if not problem:
+                zip_ref.extractall(extract_dir)
     except zipfile.BadZipFile:
         shutil.rmtree(extract_dir)
         raise HTTPException(400, "Invalid ZIP file")
+
+    if problem:
+        # Deleted only after the archive is closed (Windows locks open files).
+        shutil.rmtree(extract_dir)
+        raise HTTPException(413, problem)
         
     # Run the XML parser
     try:

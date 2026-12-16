@@ -5,35 +5,38 @@ import cors from 'cors';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
-import multer from 'multer';
 import { OpenAI } from 'openai';
 import FormData from 'form-data'; // For sending files to AI engine
 import nodemailer from 'nodemailer';
+import path from 'path';
 import twilio from 'twilio';
 
 dotenv.config();
+
+// Imported after dotenv so it can validate the environment.
+const {
+    aiHeaders, allowedOrigins, createStreamTicket, escapeHtml, expensiveLimit, generalLimit,
+    makeRequireRole, mediaUpload, snapshotName, uploadErrorHandler, zipUpload,
+} = await import('./security.js');
 
 const app = express();
 const port = process.env.PORT || 5000;
 
 // Middleware
-app.use(cors());
+app.set('trust proxy', 1); // Render sits behind a proxy; needed for per-IP rate limits
+app.use(cors({ origin: allowedOrigins }));
+app.use('/api', generalLimit);
 app.use(express.json());
-app.use('/uploads', express.static('uploads')); // Serve uploaded files
-app.use('/snapshots', express.static('uploads')); // Also serve snapshots (saved alongside videos)
 
-// Supabase Client
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseKey = process.env.SUPABASE_KEY;
+// Server-side client. The service role key bypasses RLS and must never reach the browser.
+const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+});
 
-if (!supabaseUrl || !supabaseKey) {
-    console.warn('Missing SUPABASE_URL or SUPABASE_KEY in .env file');
-}
-
-const supabase = createClient(supabaseUrl, supabaseKey);
-
-// Multer Setup (Local Storage of Video Files)
-const upload = multer({ dest: 'uploads/' });
+const requireRole = makeRequireRole(supabase);
+const canView = requireRole('admin', 'operator', 'viewer');
+const canOperate = requireRole('admin', 'operator');
+const canAdmin = requireRole('admin');
 
 // Gemini Client model: "gemini-2.5-flash", 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
@@ -48,30 +51,45 @@ app.get('/', (req, res) => {
     res.send('SmartTraffic Backend is running');
 });
 
-// 1. Auth Login (Google OAuth via Supabase)
-app.post('/api/login', async (req, res) => {
-    const { provider } = req.body;
-    if (!provider) return res.status(400).json({ error: 'Provider is required' });
+// Who am I, and what am I allowed to do?
+app.get('/api/me', canView, (req, res) => res.json(req.user));
 
-    try {
-        const { data, error } = await supabase.auth.signInWithOAuth({
-            provider: provider,
-            options: {
-                redirectTo: `${process.env.FRONTEND_URL}/dashboard`,
-            },
-        });
-        if (error) throw error;
-        res.json(data);
-    } catch (error) {
-        console.error('Error logging in:', error.message);
-        res.status(500).json({ error: 'Failed to initiate login' });
+// Snapshots are private. Viewers only see snapshots belonging to demo videos.
+app.get('/api/snapshots/:name', canView, async (req, res) => {
+    const name = snapshotName(req.params.name);
+    if (!name) return res.status(404).json({ error: 'Not found' });
+
+    if (req.user.role === 'viewer') {
+        const { data, error } = await supabase
+            .from('traffic_logs')
+            .select('id, videos!inner(is_demo)')
+            .eq('videos.is_demo', true)
+            .like('snapshot_url', `%${name}`)
+            .limit(1);
+        if (error || !data?.length) return res.status(404).json({ error: 'Not found' });
     }
+
+    res.set('Cache-Control', 'private, max-age=300');
+    res.sendFile(name, { root: path.resolve('uploads') }, (err) => {
+        if (err && !res.headersSent) res.status(404).json({ error: 'Not found' });
+    });
+});
+
+// Short-lived permission to open the live detection stream for one video.
+app.post('/api/videos/:id/stream-ticket', canOperate, async (req, res) => {
+    const { data: video, error } = await supabase
+        .from('videos')
+        .select('filepath')
+        .eq('id', req.params.id)
+        .single();
+    if (error || !video) return res.status(404).json({ error: 'Video not found' });
+    res.json(createStreamTicket(video.filepath));
 });
 
 // --- Video Management Endpoints (The Core of the New Architecture) ---
 
 // 2. Upload Video -> Save to Disk -> Save DB Record -> Trigger Analysis
-app.post('/api/videos', upload.single('video'), async (req, res) => {
+app.post('/api/videos', expensiveLimit, canOperate, mediaUpload.single('video'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
@@ -105,7 +123,7 @@ app.post('/api/videos', upload.single('video'), async (req, res) => {
         try {
             const aiResponse = await axios.post(`${process.env.AI_ENGINE_URL}/api/process_video/`, {
                 filename: filename
-            });
+            }, { headers: aiHeaders });
 
             // C. Update DB with Analysis Results
             if (aiResponse.data.status === 'success') {
@@ -134,12 +152,11 @@ app.post('/api/videos', upload.single('video'), async (req, res) => {
 });
 
 // 3. List Videos
-app.get('/api/videos', async (req, res) => {
+app.get('/api/videos', canView, async (req, res) => {
     try {
-        const { data, error } = await supabase
-            .from('videos')
-            .select('*')
-            .order('created_at', { ascending: false });
+        let query = supabase.from('videos').select('*');
+        if (req.user.role === 'viewer') query = query.eq('is_demo', true);
+        const { data, error } = await query.order('created_at', { ascending: false });
 
         if (error) throw error;
         res.json(data);
@@ -150,14 +167,16 @@ app.get('/api/videos', async (req, res) => {
 });
 
 // 3a. List Emergencies (New Endpoint)
-app.get('/api/emergencies', async (req, res) => {
+app.get('/api/emergencies', canView, async (req, res) => {
     try {
         // Fetch logs where emergency_detected is true, join with videos for location
-        const { data, error } = await supabase
+        const isViewer = req.user.role === 'viewer';
+        let query = supabase
             .from('traffic_logs')
-            .select('*, videos(*)')
-            .eq('emergency_detected', true)
-            .order('created_at', { ascending: false });
+            .select(isViewer ? '*, videos!inner(*)' : '*, videos(*)')
+            .eq('emergency_detected', true);
+        if (isViewer) query = query.eq('videos.is_demo', true);
+        const { data, error } = await query.order('created_at', { ascending: false });
 
         if (error) throw error;
         res.json(data);
@@ -168,7 +187,7 @@ app.get('/api/emergencies', async (req, res) => {
 });
 
 // 4. Delete Video
-app.delete('/api/videos/:id', async (req, res) => {
+app.delete('/api/videos/:id', canAdmin, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -204,11 +223,23 @@ app.delete('/api/videos/:id', async (req, res) => {
 });
 
 // 5. Update Analysis (For saving results from Simulation Page)
-app.put('/api/videos/:id/analysis', async (req, res) => {
+app.put('/api/videos/:id/analysis', expensiveLimit, canOperate, async (req, res) => {
     try {
         const { id } = req.params;
         // MUST use 'let' because we update analysis_summary with AI results
-        let { analysis_summary, snapshot_path } = req.body;
+        let { analysis_summary } = req.body;
+        if (!analysis_summary || typeof analysis_summary !== 'object' || Array.isArray(analysis_summary)) {
+            return res.status(400).json({ error: 'analysis_summary must be an object' });
+        }
+
+        // Never use a client-supplied path. Only accept the name of a snapshot we
+        // generated, and always resolve it inside uploads/.
+        let snapshot_path = null;
+        if (req.body.snapshot_path) {
+            const name = snapshotName(req.body.snapshot_path);
+            if (!name) return res.status(400).json({ error: 'Invalid snapshot reference' });
+            snapshot_path = `uploads/${name}`;
+        }
 
         let aiReport = "AI Report not generated (Missing Key or Snapshot)";
 
@@ -346,11 +377,17 @@ app.put('/api/videos/:id/analysis', async (req, res) => {
             }, 0);
         }
 
-        // Detect emergency: check the explicit boolean flag first, then fallback to keyword scan
-        const hasEmergency = 
+        // Detect emergency from field values. Never text-search the stringified summary:
+        // keys like "accident_type" are present even when nothing was detected.
+        const isPositive = (val) => Number(val) > 0;
+        const accidentType = String(analysis_summary?.accident_type ?? '').trim();
+        const alerts = Array.isArray(analysis_summary?.alerts) ? analysis_summary.alerts : [];
+        const hasEmergency =
             analysis_summary?.emergency === true ||
-            /ambulance|firetruck|police|accident/i.test(JSON.stringify(analysis_summary)) ||
-            Object.keys(analysis_summary || {}).some(k => k === 'ACCIDENT');
+            (accidentType !== '' && !/^(none|null|false)$/i.test(accidentType)) ||
+            ['ACCIDENT', 'ambulance', 'firetruck', 'fire truck', 'police']
+                .some(k => isPositive(analysis_summary?.[k])) ||
+            alerts.some(a => /accident|fire|rollover|collision/i.test(a) && !/\bno\b/i.test(a));
 
         console.log("--- DEBUG SAVE ANALYSIS ---");
         console.log("Snapshot Path received:", snapshot_path);
@@ -417,7 +454,7 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
                 // Construct HTML Email Template
                 // Email content: Use the Summary, but format it slightly for HTML
                 // Replace newlines with <br> for the email body
-                const emailBodyHtml = smsSummary ? smsSummary.replace(/\n/g, '<br>') : "Accident Detected";
+                const emailBodyHtml = smsSummary ? escapeHtml(smsSummary).replace(/\n/g, '<br>') : "Accident Detected";
 
                 const htmlContent = `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden;">
@@ -439,7 +476,7 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
                             </tr>
                             <tr style="border-bottom: 1px solid #eee;">
                                 <td style="padding: 10px; color: #666;">Location:</td>
-                                <td style="padding: 10px; font-weight: bold;">${locationStr}</td>
+                                <td style="padding: 10px; font-weight: bold;">${escapeHtml(locationStr)}</td>
                             </tr>
                             <tr style="border-bottom: 1px solid #eee;">
                                 <td style="padding: 10px; color: #666;">Severity:</td>
@@ -542,7 +579,7 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
 
 // 6. Proxy to AI Engine for SUMO Upload & Save to DB
 // Since Express uses multer, we intercept the file and pass it to Python
-app.post('/api/sumo/analyze', upload.single('file'), async (req, res) => {
+app.post('/api/sumo/analyze', expensiveLimit, canOperate, zipUpload.single('file'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ error: 'No ZIP file uploaded' });
 
@@ -554,7 +591,7 @@ app.post('/api/sumo/analyze', upload.single('file'), async (req, res) => {
 
         // 1. Send to Python AI Engine
         const aiResponse = await axios.post(`${process.env.AI_ENGINE_URL}/api/sumo/upload`, formData, {
-            headers: formData.getHeaders()
+            headers: { ...formData.getHeaders(), ...aiHeaders }
         });
 
         const analysisData = aiResponse.data.data; // The returned JSON from python
@@ -593,12 +630,11 @@ app.post('/api/sumo/analyze', upload.single('file'), async (req, res) => {
 });
 
 // 7. Get Past SUMO Sessions
-app.get('/api/sumo/sessions', async (req, res) => {
+app.get('/api/sumo/sessions', canView, async (req, res) => {
     try {
-        const { data, error } = await supabase
-            .from('sumo_sessions')
-            .select('*')
-            .order('created_at', { ascending: false });
+        let query = supabase.from('sumo_sessions').select('*');
+        if (req.user.role === 'viewer') query = query.eq('is_demo', true);
+        const { data, error } = await query.order('created_at', { ascending: false });
 
         if (error) throw error;
         res.json(data);
@@ -610,20 +646,22 @@ app.get('/api/sumo/sessions', async (req, res) => {
 
 
 // Manual Traffic Override
-app.post('/api/override', async (req, res) => {
+app.post('/api/override', canOperate, async (req, res) => {
     try {
         const { junction_id, action } = req.body;
         const aiResponse = await axios.post(`${process.env.AI_ENGINE_URL}/traffic/override`, {
             junction_id,
             action,
             mode: 'MANUAL'
-        });
+        }, { headers: aiHeaders });
         res.json(aiResponse.data);
     } catch (error) {
         console.error('Override Error:', error.message);
         res.status(500).json({ error: 'Failed to apply override' });
     }
 });
+
+app.use(uploadErrorHandler);
 
 // Start Server
 app.listen(port, () => {

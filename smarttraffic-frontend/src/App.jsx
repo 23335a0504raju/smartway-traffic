@@ -1,8 +1,7 @@
-import { useState } from 'react';
 import { Navigate, Route, BrowserRouter as Router, Routes } from 'react-router-dom';
-import Footer from './components/Layout/Footer';
-import Navbar from './components/Layout/Navbar';
-import Sidebar from './components/Layout/Sidebar';
+import AccessGate from './components/Common/AccessGate';
+import { ToastProvider } from './components/Common/Toast';
+import AppLayout from './components/Layout/AppLayout';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AboutPage from './pages/AboutPage';
 import AlertsPage from './pages/AlertsPage';
@@ -16,76 +15,38 @@ import ProfilePage from './pages/ProfilePage';
 import SimulationPage from './pages/SimulationPage';
 import SumoHistoryPage from './pages/SumoHistoryPage';
 import SumoPage from './pages/SumoPage';
-import './styles/pages.css';
 
+const ProtectedLayout = () => {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/login" replace />;
+  return <AccessGate><AppLayout /></AccessGate>;
+};
 
-
-function App() {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
-
-  // Protected Route Component
-  const ProtectedRoute = ({ children }) => {
-    const { user, loading } = useAuth();
-
-    if (loading) {
-      return (
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', background: 'var(--bg-primary)', color: 'var(--text-primary)' }}>
-          Loading...
-        </div>
-      );
-    }
-
-    if (!user) {
-      return <Navigate to="/login" replace />;
-    }
-
-    return children;
-  };
-
-  return (
-    <Router>
-      <AuthProvider>
+const App = () => (
+  <Router>
+    <AuthProvider>
+      <ToastProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-
-          <Route
-            path="/*"
-            element={
-              <ProtectedRoute>
-                <div className="app">
-                  <Navbar onMenuToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />
-                  <Sidebar
-                    isCollapsed={sidebarCollapsed}
-                  />
-
-                  <main className={`main-content ${sidebarCollapsed ? 'collapsed' : ''}`}>
-                    <div style={{ flex: 1 }}>
-                      <Routes>
-                        <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                        <Route path="/dashboard" element={<DashboardPage />} />
-
-                        <Route path="/simulation" element={<SimulationPage />} />
-                        <Route path="/sumo" element={<SumoPage />} />
-                        <Route path="/sumo-history" element={<SumoHistoryPage />} />
-                        <Route path="/emergency" element={<EmergencyPage />} />
-                        <Route path="/alerts" element={<AlertsPage />} />
-                        <Route path="/analysis" element={<AnalysisPage />} />
-                        <Route path="/history" element={<HistoryPage />} />
-                        <Route path="/analytics" element={<AnalyticsPage />} />
-                        <Route path="/about" element={<AboutPage />} />
-                        <Route path="/profile" element={<ProfilePage />} />
-                      </Routes>
-                    </div>
-                    <Footer />
-                  </main>
-                </div>
-              </ProtectedRoute>
-            }
-          />
+          <Route element={<ProtectedLayout />}>
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/simulation" element={<SimulationPage />} />
+            <Route path="/sumo" element={<SumoPage />} />
+            <Route path="/sumo-history" element={<SumoHistoryPage />} />
+            <Route path="/emergency" element={<EmergencyPage />} />
+            <Route path="/alerts" element={<AlertsPage />} />
+            <Route path="/analysis" element={<AnalysisPage />} />
+            <Route path="/history" element={<HistoryPage />} />
+            <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="/about" element={<AboutPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Route>
         </Routes>
-      </AuthProvider>
-    </Router>
-  );
-}
+      </ToastProvider>
+    </AuthProvider>
+  </Router>
+);
 
 export default App;
