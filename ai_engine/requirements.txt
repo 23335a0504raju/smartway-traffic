@@ -5,6 +5,7 @@ fastapi
 uvicorn[standard]
 opencv-python-headless
 ultralytics
+lap>=0.5.12
 openai
 python-dotenv
 numpy

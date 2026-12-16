@@ -6,7 +6,7 @@ import { Badge, Button, EmptyState, ErrorState, Loading, Modal, Page, Panel, Sta
 import { apiFetch } from '../lib/api';
 import { sanitizeReport } from '../lib/sanitize';
 import { supabase } from '../lib/supabaseClient';
-import { formatDate, formatDateTime, incidentLabel, locationOf, normalizeSummary, reportOf, sumCounts, vehicleCounts } from '../lib/traffic';
+import { formatDate, formatDateTime, incidentLabel, locationOf, reportOf, statusBadge, sumCounts, vehicleCounts } from '../lib/traffic';
 
 const viewAll = (to) => <Link to={to} className="text-xs font-medium underline underline-offset-4">View all</Link>;
 
@@ -113,8 +113,7 @@ const DashboardPage = () => {
                 <span className="block truncate text-sm font-medium">{v.filename}</span>
                 <span className="block truncate text-xs text-muted">{locationOf(v)} · {formatDate(v.created_at)}</span>
               </span>
-              {v.status !== 'processed' ? <Badge tone="warning">{String(v.status).replace(/_/g, ' ')}</Badge>
-                : normalizeSummary(v.analysis_summary).emergency === true ? <Badge tone="danger">Incident</Badge> : <Badge tone="success">Analyzed</Badge>}
+              <Badge tone={statusBadge(v).tone}>{statusBadge(v).label}</Badge>
             </button>
           )) : <EmptyState title="No videos yet">Upload footage from the Videos page.</EmptyState>}
         </Panel>

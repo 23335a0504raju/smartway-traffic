@@ -5,7 +5,7 @@ import os
 
 class VehicleDetector:
     
-    def __init__(self, model_path="yolov8n.pt"):
+    def __init__(self, model_path=os.path.join(os.path.dirname(os.path.abspath(__file__)), "yolov8n.pt")):
         # Load the YOLOv8 model
         self.model = YOLO(model_path)
         
@@ -36,6 +36,7 @@ class VehicleDetector:
         
         # Constants
         self.FRAME_SKIP = 10
+        self.min_track_hits = 15  # sightings before a tracked vehicle is counted
         self.ACCIDENT_PRIORITY = {"FIRE": 4, "ROLLOVER": 3, "DAMAGED": 2, "COLLISION": 1}
 
         
@@ -428,11 +429,6 @@ class VehicleDetector:
             print("ERROR: Frame is None in detect()", flush=True)
             return {"count": 0, "emergency": False, "accident": False}
 
-        # 🚨 HARD AUTO-STATIC OVERRIDE (FINAL SAFETY NET) (FIX 2)
-        if not hasattr(self, "_motion_initialized"):
-            self._motion_initialized = True
-            is_static = True
-
         # FIX 3: ADD ONE DEBUG LINE (TEMPORARY)
         print(f"DEBUG: detect() called | is_static={is_static}", flush=True)
 
@@ -499,7 +495,7 @@ class VehicleDetector:
                          self.total_counts[label] = self.total_counts.get(label, 0) + 1
                     elif id_val != -1:
                         self.id_history[id_val] = self.id_history.get(id_val, 0) + 1
-                        if self.id_history[id_val] > 15 and id_val not in self.unique_vehicle_ids:
+                        if self.id_history[id_val] > self.min_track_hits and id_val not in self.unique_vehicle_ids:
                             self.unique_vehicle_ids.add(id_val)
                             self.total_counts[label] = self.total_counts.get(label, 0) + 1
                     
@@ -589,8 +585,6 @@ class VehicleDetector:
         # 🔴 MODE SWITCH
         if current_mode == "SIMPLE":
             print(f"DEBUG: Using SIMPLE mode detection", flush=True)
-            # FIX: Reset counts in SIMPLE mode to prevent leakage
-            self.total_counts = {} 
             for det in raw_detections:
                 # Improvement 1: Ignore weak detections in SIMPLE mode
                 if det["confidence"] < 0.4:
@@ -972,59 +966,3 @@ class VehicleDetector:
                 
         # If less than 20% of vehicles are moving, treat as static
         return moving_vehicles < len(raw_detections) * 0.2
-
-    def process_video(self, video_path):
-        # ISSUE 4: Reset counts throughout the system at start of new video
-        self.reset()
-
-        # Determine Check
-        ext = os.path.splitext(video_path)[1].lower()
-        is_video_ext = ext in ['.mp4', '.avi', '.mov', '.mkv']
-        
-        frame = None
-        if not is_video_ext:
-            frame = cv2.imread(video_path)
-            
-        is_image = (not is_video_ext) and (frame is not None)
-        
-        if is_image:
-             if frame is None: 
-                 frame = cv2.imread(video_path)
-             
-             if frame is None:
-                 print(f"ERROR: Could not read image at {video_path}", flush=True)
-                 return self.total_counts, 0, False, video_path
-
-             # Single Pass - ALWAYS treat as static
-             # FORCE SIMPLE MODE FOR STATIC / ACCIDENT SCENES (FIX 1: Handled in detect now)
-             # self.set_mode("SIMPLE")  <-- REMOVED
-             result = self.detect(frame, is_static=True)
-             return self.total_counts, result["count"], result["emergency"], video_path
-        else:
-            # Video Logic
-            # FIX 5: DEFINE cap
-            cap = cv2.VideoCapture(video_path)
-            max_vehicles = 0
-            has_em = False
-            
-            frame_cnt = 0
-            while cap.isOpened():
-                ret, frame = cap.read()
-                if not ret: break
-                frame_cnt += 1
-                if frame_cnt % 10 != 0: continue
-                
-                # Auto-detect if scene is static or dynamic
-                is_likely_static = frame_cnt < 30  # Quick pre-check
-                
-                # Removed per-frame mode switching to prevent flipping
-                res = self.detect(frame, is_static=is_likely_static)
-                if res["count"] > max_vehicles:
-                    max_vehicles = res["count"]
-                if res["emergency"]: 
-                    has_em = True
-                    # Once emergency detected, we can stop early
-                    break
-                
-            cap.release()
-            return self.total_counts, max_vehicles, has_em, None

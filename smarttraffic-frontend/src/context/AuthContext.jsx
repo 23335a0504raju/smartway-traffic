@@ -42,19 +42,17 @@ export const AuthProvider = ({ children }) => {
         return () => subscription.unsubscribe();
     }, []);
 
-    const signInWithGoogle = async () => {
-        try {
-            const { error } = await supabase.auth.signInWithOAuth({
-                provider: 'google',
-                options: {
-                    redirectTo: `${window.location.origin}/dashboard` // Or just origin if you handle redirect logic in App
-                }
-            });
-            if (error) throw error;
-        } catch (error) {
-            console.error('Error logging in:', error.message);
-            throw error;
-        }
+    // Signing in only proves who you are. The backend still checks the allowed-users list.
+    const redirectTo = `${window.location.origin}/dashboard`;
+
+    const signInWithProvider = async (provider) => {
+        const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo } });
+        if (error) throw error;
+    };
+
+    const signInWithEmail = async (email) => {
+        const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo } });
+        if (error) throw error;
     };
 
     const signOut = async () => {
@@ -72,7 +70,8 @@ export const AuthProvider = ({ children }) => {
         // never reuse the previous user's answer while a new check is pending
         access: access.userId === userId ? access : { status: 'checking', role: null },
         retryAccess: () => setAttempt((n) => n + 1),
-        signInWithGoogle,
+        signInWithProvider,
+        signInWithEmail,
         signOut
     };
 

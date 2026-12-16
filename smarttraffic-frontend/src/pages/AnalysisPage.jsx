@@ -4,7 +4,7 @@ import { useToast } from '../components/Common/Toast';
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Page, Panel, inputClass, usePagination } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { apiError, apiFetch } from '../lib/api';
-import { formatDateTime, locationOf, normalizeSummary, vehicleCounts } from '../lib/traffic';
+import { formatDateTime, isAnalyzing, locationOf, statusBadge, vehicleCounts } from '../lib/traffic';
 
 const emptyForm = { file: null, pincode: '', city: '', state: '', country: 'India', road_name: '', address_line: '', email: '' };
 
@@ -72,7 +72,7 @@ const UploadForm = ({ onUploaded }) => {
         {field('Full address', 'address_line', { required: true })}
         {field('Send alerts to', 'email', { type: 'email', required: true })}
         <Button type="submit" className="w-full" loading={uploading} disabled={!form.file}>
-          {uploading ? 'Analyzing...' : 'Upload and analyze'}
+          {uploading ? 'Uploading...' : 'Upload and analyze'}
         </Button>
       </form>
     </Panel>
@@ -97,6 +97,14 @@ const AnalysisPage = () => {
     }
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  // keep checking while an analysis is running
+  const analyzing = videos?.some(isAnalyzing);
+  useEffect(() => {
+    if (!analyzing) return undefined;
+    const timer = setInterval(load, 4000);
+    return () => clearInterval(timer);
+  }, [analyzing, load]);
 
   const remove = async (video) => {
     if (!window.confirm(`Delete "${video.filename}"? This cannot be undone.`)) return;
@@ -129,8 +137,7 @@ const AnalysisPage = () => {
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="min-w-0 break-all text-sm font-medium">{v.filename}</span>
-                              {v.status !== 'processed' ? <Badge tone="warning">{String(v.status).replace(/_/g, ' ')}</Badge>
-                                : normalizeSummary(v.analysis_summary).emergency === true ? <Badge tone="danger">Incident</Badge> : <Badge tone="success">Analyzed</Badge>}
+                              <Badge tone={statusBadge(v).tone}>{statusBadge(v).label}</Badge>
                             </div>
                             <div className="mt-1 text-xs text-muted">{locationOf(v)} · {formatDateTime(v.created_at)}{v.size_bytes ? ` · ${(v.size_bytes / 1048576).toFixed(1)} MB` : ''}</div>
                             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">

@@ -6,6 +6,14 @@ import { apiError, apiFetch } from '../lib/api';
 import { sanitizeReport } from '../lib/sanitize';
 import { sumCounts, vehicleCounts as toPairs } from '../lib/traffic';
 
+const ALERT_MESSAGES = {
+    sent: 'Alert sent.',
+    partial: 'Alert only partly sent: one of email or WhatsApp failed.',
+    failed: 'The alert could not be sent. Contact the responders directly.',
+    skipped: 'No alert sent: email and WhatsApp are not set up.',
+    already_sent: 'An alert for this video was already sent, so it was not repeated.',
+};
+
 const SimulationPage = () => {
     const [videos, setVideos] = useState([]);
     const [selectedVideo, setSelectedVideo] = useState('');
@@ -16,6 +24,7 @@ const SimulationPage = () => {
     const [evtSource, setEvtSource] = useState(null);
     const [finalCounts, setFinalCounts] = useState(null);
     const [aiReport, setAiReport] = useState(null);
+    const [alertStatus, setAlertStatus] = useState(null);
     const [isSaved, setIsSaved] = useState(false);
     const [snapshotPath, setSnapshotPath] = useState(null);
     const [isPaused, setIsPaused] = useState(false);
@@ -47,6 +56,7 @@ const SimulationPage = () => {
         setStatus('running');
         setFinalCounts(null);
         setAiReport(null);
+        setAlertStatus(null);
         setIsSaved(false);
         latestMetricsRef.current = {}; // Reset metrics
 
@@ -108,16 +118,16 @@ const SimulationPage = () => {
                     setSnapshotPath(data.snapshot_path || null);
                     setStatus('completed');
                 } else {
+                    // Kept even while paused, so Stop never loses an incident
+                    latestMetricsRef.current = {
+                        emergency: data.emergency,
+                        accident_type: data.accident_type,
+                        severity: data.severity
+                    };
+
                     if (!isPausedRef.current) {
                         setFrameSrc("data:image/jpeg;base64," + data.frame);
                         setVehicleCounts(data.counts || {});
-
-                        // Capture Latest Metadata for Manual Stop
-                        latestMetricsRef.current = {
-                            emergency: data.emergency,
-                            accident_type: data.accident_type,
-                            severity: data.severity
-                        };
 
                         // Capture snapshot path immediately if available
                         if (data.snapshot_path) {
@@ -189,6 +199,7 @@ const SimulationPage = () => {
             })
             .then(data => {
                 setIsSaved(true);
+                setAlertStatus(data.alert_status);
                 // Show the report modal immediately (Results Pop-up)
                 if (data.ai_report) {
                     setAiReport(data.ai_report);
@@ -259,6 +270,7 @@ const SimulationPage = () => {
                     <div className="flex flex-wrap gap-2">
                         {toPairs(finalCounts).map(([type, n]) => <Badge key={type}><span className="capitalize">{type}</span><b className="text-fg">{n}</b></Badge>)}
                     </div>
+                    {alertStatus && <p role="status" className="text-sm font-medium">{ALERT_MESSAGES[alertStatus]}</p>}
                     {snapshotPath && <SnapshotImage path={snapshotPath} alt="Snapshot from the video" className="w-full rounded-lg" />}
                     {isSaved
                         ? <div className="report-content border-t border-line pt-4" dangerouslySetInnerHTML={{ __html: sanitizeReport(aiReport || 'No report was generated.') }} />

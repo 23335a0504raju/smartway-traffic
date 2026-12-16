@@ -5,7 +5,6 @@ import numpy as np
 import base64
 import asyncio
 import json
-import uuid
 import zipfile
 import shutil
 import sumo_parser
@@ -16,6 +15,7 @@ from pydantic import BaseModel
 from dotenv import load_dotenv
 from sse_starlette.sse import EventSourceResponse
 
+import analysis
 from detector import VehicleDetector
 from traffic_logic import TrafficController
 import threading
@@ -62,11 +62,16 @@ app.add_middleware(
 # =========================
 
 try:
-    detector = VehicleDetector()
+    VehicleDetector()  # fail loudly at startup if the model cannot load
+    model_ready = True
     print("YOLOv8 Model Loaded Successfully")
 except Exception as e:
     print(f"Model Load Failed: {e}")
-    detector = None
+    model_ready = False
+
+# Each analysis gets its own detector, so counts and tracking never mix. Only one
+# runs at a time, which also keeps memory low enough for a small server.
+analysis_lock = threading.Lock()
 
 controller = TrafficController()
 
@@ -173,68 +178,55 @@ def get_upload_path(filename):
 # Core SSE Generator
 # =========================
 
+def stream_error(message):
+    return {"data": json.dumps({"error": message, "completed": True})}
+
+
 async def generate_frames(video_path):
-    if detector is None:
-        yield {"data": json.dumps({"error": "AI model not loaded. Check server logs.", "completed": True})}
+    if not model_ready:
+        yield stream_error("AI model not loaded. Check server logs.")
+        return
+    if not analysis_lock.acquire(blocking=False):
+        yield stream_error("Another video is being analyzed. Try again in a moment.")
         return
 
-    img = cv2.imread(video_path)
-    is_image = img is not None
-    cap = None if is_image else cv2.VideoCapture(video_path)
+    frames = None
+    try:
+        # Inference is slow and synchronous: run it off the event loop so the
+        # server can still answer other requests.
+        detector = await asyncio.to_thread(VehicleDetector)
+        is_image, frames = analysis.open_media(video_path)
+        incident = analysis.Incident()
+        snapshot = None
 
-    detector.reset()
-    snapshot_path = None
-    snapshot_taken = False
+        for frame in frames:
+            res = await asyncio.to_thread(detector.detect, frame, is_image)
+            incident.update(res)
+            if snapshot is None and (res["accident"] or is_image):
+                snapshot = analysis.save_snapshot(video_path, frame)
 
-    def stream():
-        if is_image:
-            yield True, img
-        else:
-            while cap.isOpened():
-                yield cap.read()
+            _, buf = cv2.imencode(".jpg", frame)
+            yield {"data": json.dumps({
+                "frame": base64.b64encode(buf).decode(),
+                "counts": incident.counts(detector.total_counts),
+                **incident.fields(),
+                "snapshot_path": snapshot,
+                "completed": False,
+            })}
+            await asyncio.sleep(0.02)
 
-    for ok, frame in stream():
-        if not ok:
-            break
-
-        # ✅ FIXED (CORRECT): Force static mode for images / single frames
-        res = detector.detect(frame, is_static=is_image)
-
-        # SNAPSHOT ONLY ON CONFIRMED ACCIDENT OR STATIC IMAGE
-        if (res["emergency"] or is_image) and not snapshot_taken:
-            snapshot_path = f"{os.path.dirname(video_path)}/snapshot_{uuid.uuid4().hex}.jpg"
-            cv2.imwrite(snapshot_path, frame)
-            snapshot_taken = True
-
-        _, buf = cv2.imencode(".jpg", frame)
-        payload = {
-            "frame": base64.b64encode(buf).decode(),
-            "counts": detector.total_counts,
-            "emergency": res["emergency"],
-            "accident_type": res["accident_type"],
-            "severity": res["severity"],
-            "snapshot_path": snapshot_path,
-            "completed": False
-        }
-
-        yield {"data": json.dumps(payload)}
-        await asyncio.sleep(0.02)
-
-    # Force capture from detector state at end
-    final_type = detector.accident_type if detector.accident_confirmed else None
-    final_sev = detector.accident_severity if detector.accident_confirmed else None
-    
-    print(f"DEBUG: Final Yield - Emergency: {detector.accident_confirmed}, Type: {final_type}", flush=True)
-
-    # Single final completion payload (duplicate removed)
-    yield {"data": json.dumps({
-        "completed": True,
-        "counts": detector.total_counts,
-        "emergency": detector.accident_confirmed,
-        "accident_type": final_type,
-        "severity": final_sev,
-        "snapshot_path": snapshot_path
-    })}
+        yield {"data": json.dumps({
+            "completed": True,
+            "counts": incident.counts(detector.total_counts),
+            **incident.fields(),
+            "snapshot_path": snapshot,
+        })}
+    except analysis.UnreadableMedia as e:
+        yield stream_error(str(e))
+    finally:
+        if hasattr(frames, "close"):
+            frames.close()  # releases the video if the viewer left early
+        analysis_lock.release()
 
 # =========================
 # Routes
@@ -242,7 +234,7 @@ async def generate_frames(video_path):
 
 @app.get("/")
 def root():
-    return {"status": "AI Engine Online", "model_ready": detector is not None}
+    return {"status": "AI Engine Online", "model_ready": model_ready}
 
 @app.post("/traffic/override")
 def override_signal(req: OverrideRequest):
@@ -262,7 +254,7 @@ def get_state():
 
 @app.post("/api/process_video/")
 def process_video(req: ProcessRequest):
-    if detector is None:
+    if not model_ready:
         raise HTTPException(503, "AI model not loaded. Check server logs for model load errors.")
     if not security.is_stored_name(req.filename):
         raise HTTPException(400, "Invalid filename")
@@ -270,7 +262,11 @@ def process_video(req: ProcessRequest):
     if not os.path.exists(path):
         raise HTTPException(404, "File not found")
 
-    summary = detector.process_video(path)
+    with analysis_lock:
+        try:
+            summary = analysis.analyze_file(VehicleDetector(), path)
+        except analysis.UnreadableMedia as e:
+            raise HTTPException(422, str(e))
     return {"status": "success", "summary": summary}
 
 @app.get("/api/live-detect-sse/")

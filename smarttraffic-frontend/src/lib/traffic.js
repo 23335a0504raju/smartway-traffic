@@ -9,6 +9,24 @@ export function normalizeSummary(summary) {
     return summary && typeof summary === 'object' ? summary : {};
 }
 
+export function hasIncident(summary) {
+    const s = normalizeSummary(summary);
+    return s.emergency === true || Boolean(s.accident_type) || Number(s.ACCIDENT) > 0;
+}
+
+/** An analysis still "processing" after this long was interrupted, e.g. by a server restart. */
+const STALL_MS = 15 * 60 * 1000;
+
+export const isAnalyzing = (video) =>
+    video.status === 'processing' && Date.now() - new Date(video.created_at) < STALL_MS;
+
+export function statusBadge(video) {
+    if (isAnalyzing(video)) return { tone: 'warning', label: 'Analyzing' };
+    if (video.status === 'processing') return { tone: 'warning', label: 'Interrupted' };
+    if (video.status !== 'processed') return { tone: 'warning', label: String(video.status).replace(/_/g, ' ') };
+    return hasIncident(video.analysis_summary) ? { tone: 'danger', label: 'Incident' } : { tone: 'success', label: 'Analyzed' };
+}
+
 export function vehicleCounts(summary) {
     const s = normalizeSummary(summary);
     return VEHICLE_KEYS

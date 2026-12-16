@@ -18,6 +18,7 @@ const {
     aiHeaders, allowedOrigins, createStreamTicket, escapeHtml, expensiveLimit, generalLimit,
     makeRequireRole, mediaUpload, snapshotName, uploadErrorHandler, zipUpload,
 } = await import('./security.js');
+import { alreadyAlerted, deliveryStatus, needsAlert, trafficLogRow } from './incidents.js';
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -86,6 +87,46 @@ app.post('/api/videos/:id/stream-ticket', canOperate, async (req, res) => {
     res.json(createStreamTicket(video.filepath));
 });
 
+// One traffic log per video: saving again updates it instead of adding another.
+async function saveTrafficLog(row) {
+    const { data: existing, error: findError } = await supabase
+        .from('traffic_logs')
+        .select('id')
+        .eq('video_id', row.video_id)
+        .order('created_at', { ascending: false })
+        .limit(1);
+    if (findError) throw findError;
+
+    const table = supabase.from('traffic_logs');
+    const { error } = existing?.length ? await table.update(row).eq('id', existing[0].id) : await table.insert([row]);
+    if (error) throw error;
+}
+
+// Runs after the upload has been answered, so long videos cannot time out the request.
+// An incident found here is recorded but nobody is alerted until a person saves it.
+async function analyzeUpload(videoId, filename) {
+    // Only touch a video that is still waiting: a person may have saved results meanwhile.
+    const finish = (changes) => supabase
+        .from('videos').update(changes).eq('id', videoId).eq('status', 'processing').select('id');
+    try {
+        const { data: result } = await axios.post(`${process.env.AI_ENGINE_URL}/api/process_video/`,
+            { filename }, { headers: aiHeaders, timeout: 10 * 60 * 1000 });
+        if (result.status !== 'success') throw new Error('AI engine returned no result');
+
+        const { snapshot, ...summary } = result.summary;
+        const { data: updated, error } = await finish({ status: 'processed', analysis_summary: summary });
+        if (error) throw error;
+
+        if (updated.length && needsAlert(summary)) {
+            const name = snapshotName(snapshot);
+            await saveTrafficLog(trafficLogRow(videoId, summary, { snapshotPath: name && `uploads/${name}` }));
+        }
+    } catch (err) {
+        console.error('AI Processing Failed:', err.response?.data?.detail || err.message);
+        await finish({ status: 'analysis_failed' });
+    }
+}
+
 // --- Video Management Endpoints (The Core of the New Architecture) ---
 
 // 2. Upload Video -> Save to Disk -> Save DB Record -> Trigger Analysis
@@ -118,32 +159,9 @@ app.post('/api/videos', expensiveLimit, canOperate, mediaUpload.single('video'),
             throw insertError;
         }
 
-        // B. Trigger AI Analysis IMMEDIATELY (Batch Processing)
-        // Expected AI Endpoint: POST /api/process_video/ { filename: "..." }
-        try {
-            const aiResponse = await axios.post(`${process.env.AI_ENGINE_URL}/api/process_video/`, {
-                filename: filename
-            }, { headers: aiHeaders });
-
-            // C. Update DB with Analysis Results
-            if (aiResponse.data.status === 'success') {
-                await supabase
-                    .from('videos')
-                    .update({
-                        status: 'processed',
-                        analysis_summary: aiResponse.data.summary
-                    })
-                    .eq('id', videoRecord.id);
-            }
-
-            res.json({ message: 'Video uploaded and analyzed', video: videoRecord });
-
-        } catch (aiError) {
-            console.error('AI Processing Failed:', aiError.message);
-            // Mark as failed but keep the file
-            await supabase.from('videos').update({ status: 'analysis_failed' }).eq('id', videoRecord.id);
-            res.json({ message: 'Video uploaded but analysis failed', video: videoRecord });
-        }
+        // B. Analyze in the background. The page polls until the status changes.
+        res.status(202).json({ message: 'Video uploaded. Analysis is running.', video: videoRecord });
+        analyzeUpload(videoRecord.id, filename).catch((err) => console.error('Analysis error:', err.message));
 
     } catch (error) {
         console.error('Upload Error:', error);
@@ -362,59 +380,24 @@ app.put('/api/videos/:id/analysis', expensiveLimit, canOperate, async (req, res)
 
         if (error) throw error;
 
-        // 2. Insert into Traffic Logs (For Dashboard Stats)
-        // 2. Robust Vehicle Count Calculation (Fix for corrupted string inputs)
-        let totalVehicles = 0;
-        if (analysis_summary) {
-            // Sum only pure numeric vehicle count fields — skip boolean/string metadata
-            const skipKeys = new Set(['emergency', 'accident_type', 'severity', 'alerts',
-                                      'ai_report', 'lane_data', 'signals', 'ai_summary_text']);
-            totalVehicles = Object.entries(analysis_summary).reduce((acc, [key, val]) => {
-                if (skipKeys.has(key)) return acc;
-                if (typeof val === 'number' && Number.isFinite(val)) return acc + val;
-                if (typeof val === 'string' && /^\d+$/.test(val)) return acc + parseInt(val);
-                return acc;
-            }, 0);
-        }
-
-        // Detect emergency from field values. Never text-search the stringified summary:
-        // keys like "accident_type" are present even when nothing was detected.
-        const isPositive = (val) => Number(val) > 0;
-        const accidentType = String(analysis_summary?.accident_type ?? '').trim();
-        const alerts = Array.isArray(analysis_summary?.alerts) ? analysis_summary.alerts : [];
-        const hasEmergency =
-            analysis_summary?.emergency === true ||
-            (accidentType !== '' && !/^(none|null|false)$/i.test(accidentType)) ||
-            ['ACCIDENT', 'ambulance', 'firetruck', 'fire truck', 'police']
-                .some(k => isPositive(analysis_summary?.[k])) ||
-            alerts.some(a => /accident|fire|rollover|collision/i.test(a) && !/\bno\b/i.test(a));
-
-        console.log("--- DEBUG SAVE ANALYSIS ---");
-        console.log("Snapshot Path received:", snapshot_path);
-        console.log("Summary:", JSON.stringify(analysis_summary));
-
-        const { error: logError } = await supabase
-            .from('traffic_logs')
-            .insert([{
-                video_id: id,
-                vehicle_count: totalVehicles,
-                emergency_detected: hasEmergency,
-                analysis_data: analysis_summary,
-                detailed_analysis: { ai_report: aiReport }, // Wrap HTML in JSON object for JSONB column
-                snapshot_url: snapshot_path, // Explicitly map request body path to DB column
-                signal_status: hasEmergency ? 'red' : 'green'
-            }]);
-
-        if (logError) {
-            const errorMsg = `[${new Date().toISOString()}] INSERT FAILED: ${JSON.stringify(logError)}\nPayload: ${JSON.stringify({ video_id: id, count: totalVehicles, emergency: hasEmergency })}\n\n`;
-            console.error("Failed to insert log. Error:", logError);
-            try { fs.appendFileSync('db_errors.txt', errorMsg); } catch (e) { console.error("Could not write to log file"); }
-        } else {
-            console.log("Successfully inserted into traffic_logs.");
+        // 2. Record it for the dashboard and reports
+        const hasEmergency = needsAlert(analysis_summary);
+        try {
+            await saveTrafficLog(trafficLogRow(id, analysis_summary, { snapshotPath: snapshot_path, aiReport }));
+        } catch (logError) {
+            // Still alert: a database problem must not silence an accident.
+            console.error('Failed to save traffic log:', logError.message);
         }
 
         // --- ALERTING SYSTEM (Email + WhatsApp) ---
+        let alertStatus = null;
         if (hasEmergency) {
+            const { data: earlier } = await supabase
+                .from('alert_messages').select('delivery_status').eq('video_id', id);
+            if (alreadyAlerted(earlier)) alertStatus = 'already_sent';
+        }
+        if (hasEmergency && !alertStatus) {
+            const delivered = []; // one true/false per channel we try
             const { data: videoData } = await supabase
                 .from('videos')
                 .select('*')
@@ -526,8 +509,8 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
                     html: htmlContent, // Use HTML instead of text
                     attachments: attachments // Add embedded image
                 })
-                    .then(() => console.log("Email Alert Sent Successfully"))
-                    .catch(err => console.error("Email API Failed:", err));
+                    .then(() => delivered.push(true))
+                    .catch(err => { delivered.push(false); console.error("Email API Failed:", err.message); });
             } else {
                 console.log("Email skipped: Credentials missing");
             }
@@ -546,25 +529,27 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
                     body: whatsappBody,
                     from: `whatsapp:${process.env.TWILIO_PHONE_NUMBER}`,
                     to: `whatsapp:${destPhone}`
-                }).catch(err => console.error("Twilio API Error:", err));
-                console.log("WhatsApp Alert Sent");
+                })
+                    .then(() => delivered.push(true))
+                    .catch(err => { delivered.push(false); console.error("Twilio API Error:", err.message); });
             }
 
             // 4. Log to Alert Messages Table
+            alertStatus = deliveryStatus(delivered);
             const { error: alertError } = await supabase
                 .from('alert_messages')
                 .insert([{
                     video_id: id,
-                    type: analysis_summary['ACCIDENT'] ? 'Emergency' : 'Congestion',
+                    type: 'Emergency',
                     message: alertMsg,
                     recipient: videoData?.email || process.env.EMAIL_USER,
-                    delivery_status: 'sent'
+                    delivery_status: alertStatus
                 }]);
 
             if (alertError) console.error("Failed to log alert message:", alertError);
         }
 
-        res.json({ message: 'Analysis updated and logged', video, ai_report: aiReport });
+        res.json({ message: 'Analysis updated and logged', video, ai_report: aiReport, alert_status: alertStatus });
     } catch (error) {
         console.error('Update Analysis Error:', error);
         res.status(500).json({ error: 'Failed to update analysis' });
