@@ -19,6 +19,7 @@ const {
     makeRequireRole, mediaUpload, snapshotName, uploadErrorHandler, zipUpload,
 } = await import('./security.js');
 import { alreadyAlerted, deliveryStatus, needsAlert, trafficLogRow } from './incidents.js';
+import { makeStorage } from './storage.js';
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -34,6 +35,7 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SER
     auth: { persistSession: false, autoRefreshToken: false },
 });
 
+const storage = makeStorage(supabase);
 const requireRole = makeRequireRole(supabase);
 const canView = requireRole('admin', 'operator', 'viewer');
 const canOperate = requireRole('admin', 'operator');
@@ -70,8 +72,10 @@ app.get('/api/snapshots/:name', canView, async (req, res) => {
         if (error || !data?.length) return res.status(404).json({ error: 'Not found' });
     }
 
+    const local = await storage.localSnapshot(name).catch(() => null);
+    if (!local) return res.status(404).json({ error: 'Not found' });
     res.set('Cache-Control', 'private, max-age=300');
-    res.sendFile(name, { root: path.resolve('uploads') }, (err) => {
+    res.sendFile(path.resolve(local), (err) => {
         if (err && !res.headersSent) res.status(404).json({ error: 'Not found' });
     });
 });
@@ -129,7 +133,7 @@ async function analyzeUpload(videoId, filename) {
 
 // --- Video Management Endpoints (The Core of the New Architecture) ---
 
-// 2. Upload Video -> Save to Disk -> Save DB Record -> Trigger Analysis
+// 2. Upload Video -> Store it -> Save DB Record -> Analyze in the background
 app.post('/api/videos', expensiveLimit, canOperate, mediaUpload.single('video'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
@@ -137,7 +141,9 @@ app.post('/api/videos', expensiveLimit, canOperate, mediaUpload.single('video'),
         const { originalname, filename, path: filepath, size } = req.file;
         const { address_line, city, state, country, pincode, road_name, email } = req.body;
 
-        // A. Create Initial DB Record
+        // A. Store the file where the AI engine can reach it, then create the DB record
+        await storage.saveVideo(filename, filepath, req.file.mimetype);
+
         const { data: videoRecord, error: insertError } = await supabase
             .from('videos')
             .insert([
@@ -154,8 +160,7 @@ app.post('/api/videos', expensiveLimit, canOperate, mediaUpload.single('video'),
             .single();
 
         if (insertError) {
-            // Clean up file if DB insert fails
-            fs.unlinkSync(filepath);
+            await storage.removeVideo(filename).catch((err) => console.error('Cleanup failed:', err.message));
             throw insertError;
         }
 
@@ -166,6 +171,9 @@ app.post('/api/videos', expensiveLimit, canOperate, mediaUpload.single('video'),
     } catch (error) {
         console.error('Upload Error:', error);
         res.status(500).json({ error: 'Failed to upload video' });
+    } finally {
+        // the local copy was only needed to get the file into storage
+        if (req.file) fs.rmSync(req.file.path, { force: true });
     }
 });
 
@@ -226,12 +234,9 @@ app.delete('/api/videos/:id', canAdmin, async (req, res) => {
 
         if (deleteError) throw deleteError;
 
-        // Delete from File System
-        // Note: filepath in DB is allowed to be just the filename inside uploads/
-        const fullLocalPath = `uploads/${video.filepath}`;
-        if (fs.existsSync(fullLocalPath)) {
-            fs.unlinkSync(fullLocalPath);
-        }
+        // Delete the file itself. Snapshots stay: saved reports still show them.
+        await storage.removeVideo(video.filepath).catch((err) => console.error('Storage delete failed:', err.message));
+        fs.rmSync(path.join('uploads', path.basename(video.filepath)), { force: true });
 
         res.json({ message: 'Video deleted' });
     } catch (error) {
@@ -257,6 +262,8 @@ app.put('/api/videos/:id/analysis', expensiveLimit, canOperate, async (req, res)
             const name = snapshotName(req.body.snapshot_path);
             if (!name) return res.status(400).json({ error: 'Invalid snapshot reference' });
             snapshot_path = `uploads/${name}`;
+            // Gemini and the email need the picture on this server's disk
+            await storage.localSnapshot(name);
         }
 
         let aiReport = "AI Report not generated (Missing Key or Snapshot)";

@@ -54,7 +54,7 @@ const UploadForm = ({ onUploaded }) => {
   );
 
   return (
-    <Panel title="Upload footage" description="Video or image, up to 100 MB">
+    <Panel title="Upload footage" description="Video or image, up to 50 MB">
       <form onSubmit={submit} className="space-y-4">
         <label className="flex cursor-pointer flex-col items-center gap-2 rounded-lg border border-dashed border-line px-4 py-6 text-center hover:bg-surface-2">
           <FiUploadCloud size={22} />

@@ -7,6 +7,7 @@ import asyncio
 import json
 import zipfile
 import shutil
+import tempfile
 import sumo_parser
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -38,6 +39,7 @@ except ImportError:
 load_dotenv()
 
 import security  # noqa: E402  (reads env, so it must come after load_dotenv)
+import storage  # noqa: E402
 
 app = FastAPI(title="SmartWay Traffic AI Engine", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -167,14 +169,6 @@ class ProcessRequest(BaseModel):
     filename: str
 
 # =========================
-# Helpers
-# =========================
-
-def get_upload_path(filename):
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(base_dir, "..", "backend", "uploads", filename)
-
-# =========================
 # Core SSE Generator
 # =========================
 
@@ -182,7 +176,7 @@ def stream_error(message):
     return {"data": json.dumps({"error": message, "completed": True})}
 
 
-async def generate_frames(video_path):
+async def generate_frames(filename):
     if not model_ready:
         yield stream_error("AI model not loaded. Check server logs.")
         return
@@ -191,7 +185,13 @@ async def generate_frames(video_path):
         return
 
     frames = None
+    work = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     try:
+        video_path = await asyncio.to_thread(storage.fetch_video, filename, work.name)
+        if video_path is None:
+            yield stream_error("File not found")
+            return
+
         # Inference is slow and synchronous: run it off the event loop so the
         # server can still answer other requests.
         detector = await asyncio.to_thread(VehicleDetector)
@@ -203,7 +203,8 @@ async def generate_frames(video_path):
             res = await asyncio.to_thread(detector.detect, frame, is_image)
             incident.update(res)
             if snapshot is None and (res["accident"] or is_image):
-                snapshot = analysis.save_snapshot(video_path, frame)
+                name = analysis.save_snapshot(video_path, frame)
+                snapshot = await asyncio.to_thread(storage.publish_snapshot, work.name, name)
 
             _, buf = cv2.imencode(".jpg", frame)
             yield {"data": json.dumps({
@@ -226,6 +227,7 @@ async def generate_frames(video_path):
     finally:
         if hasattr(frames, "close"):
             frames.close()  # releases the video if the viewer left early
+        work.cleanup()
         analysis_lock.release()
 
 # =========================
@@ -258,15 +260,16 @@ def process_video(req: ProcessRequest):
         raise HTTPException(503, "AI model not loaded. Check server logs for model load errors.")
     if not security.is_stored_name(req.filename):
         raise HTTPException(400, "Invalid filename")
-    path = get_upload_path(req.filename)
-    if not os.path.exists(path):
-        raise HTTPException(404, "File not found")
 
-    with analysis_lock:
+    with analysis_lock, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
+        path = storage.fetch_video(req.filename, work)
+        if path is None:
+            raise HTTPException(404, "File not found")
         try:
             summary = analysis.analyze_file(VehicleDetector(), path)
         except analysis.UnreadableMedia as e:
             raise HTTPException(422, str(e))
+        summary["snapshot"] = storage.publish_snapshot(work, summary["snapshot"])
     return {"status": "success", "summary": summary}
 
 @app.get("/api/live-detect-sse/")
@@ -274,11 +277,7 @@ async def live_sse(file: str, exp: int, sig: str):
     if not security.is_stored_name(file) or not security.valid_ticket(file, exp, sig):
         raise HTTPException(403, "Invalid or expired stream link")
 
-    path = get_upload_path(file)
-    if not os.path.isfile(path):
-        return EventSourceResponse(iter([{"data": json.dumps({"error": "File not found"})}]))
-
-    return EventSourceResponse(generate_frames(path))
+    return EventSourceResponse(generate_frames(file))
 
 # =========================
 # SUMO Routes
