@@ -1,7 +1,7 @@
 // Talking to the AI engine.
 import axios from 'axios';
 import crypto from 'crypto';
-import { AI_SECRET } from '../../shared/env.js';
+import { AI_SECRET } from './env.js';
 
 /** Headers that prove a request to the AI engine comes from this backend. */
 const aiHeaders = { 'X-Internal-Secret': AI_SECRET };
@@ -21,3 +21,12 @@ export async function processVideo(filename) {
         { filename }, { headers: aiHeaders, timeout: 10 * 60 * 1000 });
     return data;
 }
+
+async function ask(route, body, timeout) {
+    const { data } = await axios.post(`${process.env.AI_ENGINE_URL}/api/${route}/`, body, { headers: aiHeaders, timeout });
+    return data;
+}
+
+export const firstFrame = (filename) => ask('first_frame', { filename }, 2 * 60 * 1000);
+// tracking every few frames is slow on a small server
+export const countTraffic = (filename, line) => ask('count_traffic', { filename, line }, 30 * 60 * 1000);

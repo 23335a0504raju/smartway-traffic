@@ -3,8 +3,9 @@ import { FiTrash2, FiUploadCloud } from 'react-icons/fi';
 import { useToast } from '../../shared/Toast';
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Page, Panel, inputClass, usePagination } from '../../shared/ui';
 import { useAuth } from '../auth';
+import { TrafficModal } from '../traffic';
 import { apiError, apiFetch } from '../../shared/api';
-import { formatDateTime, isAnalyzing, locationOf, needsReview, statusBadge, vehicleCounts } from '../../shared/traffic';
+import { formatDateTime, isAnalyzing, isCounting, isPhoto, locationOf, needsReview, statusBadge, vehicleCounts } from '../../shared/traffic';
 
 const emptyForm = { file: null, pincode: '', city: '', state: '', country: 'India', road_name: '', address_line: '', email: '' };
 
@@ -89,6 +90,7 @@ const AnalysisPage = () => {
   const [videos, setVideos] = useState(null);
   const [error, setError] = useState(null);
   const [checking, setChecking] = useState(null);
+  const [counting, setCounting] = useState(null); // id of the video being measured
 
   const load = useCallback(async () => {
     try {
@@ -102,8 +104,8 @@ const AnalysisPage = () => {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  // keep checking while an analysis is running
-  const analyzing = videos?.some(isAnalyzing);
+  // keep checking while an analysis or a count is running
+  const analyzing = videos?.some((v) => isAnalyzing(v) || isCounting(v));
   useEffect(() => {
     if (!analyzing) return undefined;
     const timer = setInterval(load, 4000);
@@ -142,6 +144,7 @@ const AnalysisPage = () => {
   return (
     <Page title="Videos" description="Upload road footage and browse what has been analyzed."
       actions={<Button variant="secondary" onClick={load}>Refresh</Button>}>
+      {videos?.some((v) => v.id === counting) && <TrafficModal video={videos.find((v) => v.id === counting)} onClose={() => setCounting(null)} onChanged={load} />}
       <div className="grid items-start gap-3 lg:grid-cols-[320px_1fr]">
         <UploadForm onUploaded={load} />
         <div className="min-w-0">
@@ -165,6 +168,7 @@ const AnalysisPage = () => {
                             </div>
                           </div>
                           {needsReview(v.analysis_summary) && <Button variant="secondary" size="sm" loading={checking === v.id} disabled={Boolean(checking)} onClick={() => recheck(v)}>Check again</Button>}
+                          {!isPhoto(v) && <Button variant="secondary" size="sm" onClick={() => setCounting(v.id)}>{isCounting(v) ? 'Counting...' : 'Count traffic'}</Button>}
                           <Button variant="ghost" size="sm" onClick={() => remove(v)} aria-label={`Delete ${v.filename}`}><FiTrash2 size={16} /></Button>
                         </div>
                       ))}

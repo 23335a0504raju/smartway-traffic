@@ -6,6 +6,7 @@ import { makeAlerter } from './modules/alerts/index.js';
 import { emergenciesRouter, makeVerifier, snapshotsRouter } from './modules/incidents/index.js';
 import { makeDailyLimit, makeRequireRole, membersRouter } from './modules/members/index.js';
 import { makeReportWriter } from './modules/reports/index.js';
+import { trafficRouter } from './modules/traffic/index.js';
 import { uploadErrorHandler, videosRouter } from './modules/videos/index.js';
 import { allowedOrigins } from './shared/env.js';
 import { makeMailer } from './shared/mail.js';
@@ -38,11 +39,13 @@ export function createApp(env = process.env) {
     app.use('/api', membersRouter(supabase, requireRole));
     app.use('/api', snapshotsRouter({ supabase, storage, signedIn }));
     app.use('/api', emergenciesRouter({ supabase, signedIn }));
+    const dailyLimit = makeDailyLimit(supabase);
+    app.use('/api', trafficRouter({ supabase, signedIn, dailyLimit }));
     app.use('/api', videosRouter({
         supabase,
         storage,
         signedIn,
-        dailyLimit: makeDailyLimit(supabase),
+        dailyLimit,
         verifyAccident: makeVerifier(env),
         writeReport: makeReportWriter(env),
         sendAlert: makeAlerter({ supabase, mailer, env }),

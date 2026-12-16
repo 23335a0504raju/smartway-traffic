@@ -43,6 +43,17 @@ Each of the three applications is a modular monolith. See the README for the lay
 2. Pause stops processing on the server. A run paused for 5 minutes in total is ended.
 3. Saving stores the counts, writes a report and, if Gemini confirmed an accident, sends alerts once.
 
+### Count traffic
+1. `GET /api/videos/:id/frame` returns the first picture; the user draws a line on it.
+2. `POST /api/videos/:id/count` with `{ "line": [x1, y1, x2, y2] }` (fractions of the picture) starts the
+   count and answers 202. The result appears in `analysis_summary.traffic`.
+3. The AI engine tracks cars, motorcycles, buses and trucks at about 10 frames a second and counts each
+   track once per direction when it crosses the line. Videos are limited to 3 minutes.
+4. The hourly figure is the count scaled up from the clip length, with a 95% range for chance alone.
+   Quality is *good* from 120 seconds and 30 vehicles, *fair* from 45 seconds and 10, otherwise *low*.
+
+The browser cannot write these numbers, and each admin has a daily limit.
+
 ### Signal simulator
 Runs entirely in the browser with its own traffic model. Signal control methods are compared on
 identical, seeded arrivals.
@@ -65,3 +76,7 @@ The schema is in `backend/migrations/`.
 * Recorded footage only. A short clip says little about hourly traffic.
 * Accident detection has been checked on a handful of clips, too few to state an accuracy.
 * Severity is an AI estimate from a few frames.
+* Counts miss vehicles the model does not recognise (small, hidden, or unusual such as an overturned bus),
+  and a vehicle whose track breaks on the line can be missed or counted twice. Counting accuracy has not
+  been measured against a hand count, and no night footage has been tested.
+* A count assumes a fixed camera.

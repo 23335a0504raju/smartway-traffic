@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { applyVerdict, saveTrafficLog, trafficLogRow } from '../incidents/index.js';
 import { snapshotName } from '../../shared/security.js';
-import { processVideo } from './engine.js';
+import { processVideo } from '../../shared/engine.js';
 
 export function makeAnalysis({ supabase, storage, verifyAccident }) {
     /** Looks at a stored video: the AI engine picks frames, the vision model judges them. */

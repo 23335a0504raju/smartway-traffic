@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { alertRecipient } from '../members/index.js';
 import { expensiveLimit } from '../../shared/security.js';
-import { createStreamTicket } from './engine.js';
+import { createStreamTicket } from '../../shared/engine.js';
 import { mediaUpload } from './upload.js';
 
 export function libraryRouter({ supabase, storage, signedIn, dailyLimit, analyzeUpload }) {

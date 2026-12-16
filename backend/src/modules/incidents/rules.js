@@ -44,7 +44,9 @@ export function mergeSummary(stored, sent) {
     const earlier = stored && typeof stored === 'object' && !Array.isArray(stored) ? { ...stored } : {};
     if (VEHICLE_KEYS.some((key) => key in sent)) VEHICLE_KEYS.forEach((key) => delete earlier[key]);
     const peak = earlier.max_vehicles ?? sent.max_vehicles;
-    return { ...earlier, ...sent, ...(peak != null && { max_vehicles: peak }) };
+    // line-crossing counts are measured on the server and never taken from the browser
+    const { traffic, ...live } = sent;
+    return { ...earlier, ...live, ...(peak != null && { max_vehicles: peak }) };
 }
 
 /** A verdict worth keeping; anything else is asked again. */

@@ -9,10 +9,14 @@ export function resultsRouter({ supabase, storage, signedIn, dailyLimit, judgeVi
     router.post('/videos/:id/verify', expensiveLimit, signedIn, dailyLimit('report'), async (req, res) => {
         try {
             const { data: video, error: findError } = await supabase
-                .from('videos').select('id, filepath').eq('id', req.params.id).eq('owner_email', req.user.email).single();
+                .from('videos').select('id, filepath, analysis_summary').eq('id', req.params.id).eq('owner_email', req.user.email).single();
             if (findError || !video) return res.status(404).json({ error: 'Video not found' });
 
-            const { summary, snapshot } = await judgeVideo(video.filepath);
+            const judged = await judgeVideo(video.filepath);
+            const { snapshot } = judged;
+            // a fresh analysis must not throw away the line-crossing count
+            const traffic = video.analysis_summary?.traffic;
+            const summary = { ...judged.summary, ...(traffic && { traffic }) };
             const { error } = await supabase
                 .from('videos').update({ status: 'processed', analysis_summary: summary }).eq('id', video.id);
             if (error) throw error;

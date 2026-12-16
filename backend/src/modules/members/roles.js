@@ -1,7 +1,7 @@
 // Roles and the limits on admins.
 
 /** Per 24 hours, for admins. The super admin has no limit. */
-export const DAILY_LIMITS = { upload: 5, report: 10 };
+export const DAILY_LIMITS = { upload: 5, report: 10, count: 20 };
 
 export const isSuper = (user) => user?.role === 'super_admin';
 

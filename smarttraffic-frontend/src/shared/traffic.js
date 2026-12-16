@@ -23,6 +23,14 @@ const STALL_MS = 15 * 60 * 1000;
 export const isAnalyzing = (video) =>
     video.status === 'processing' && Date.now() - new Date(video.created_at) < STALL_MS;
 
+/** A line count still running; an older one was interrupted, e.g. by a server restart. */
+export function isCounting(video) {
+    const traffic = normalizeSummary(video.analysis_summary).traffic;
+    return traffic?.status === 'counting' && Date.now() - new Date(traffic.started_at) < 30 * 60 * 1000;
+}
+
+export const isPhoto = (video) => /\.(jpe?g|png|webp|bmp)$/i.test(video.filename || '');
+
 export function statusBadge(video) {
     if (isAnalyzing(video)) return { tone: 'warning', label: 'Analyzing' };
     if (video.status === 'processing') return { tone: 'warning', label: 'Interrupted' };

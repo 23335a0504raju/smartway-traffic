@@ -61,6 +61,7 @@ const fake = http.createServer((req, res) => {
         }
         if (url.pathname.startsWith('/storage/')) return send(req.method === 'GET' ? 404 : 200, { Key: 'k' });
         // stands in for the AI engine
+        if (url.pathname === '/api/count_traffic/') return send(200, { seconds: 10, directions: {}, crossings: [], warnings: [] });
         if (url.pathname === '/api/process_video/') {
             return send(200, { status: 'success', summary: { car: 2, person: 3, max_vehicles: 2, emergency: false, snapshot: null, frames: [] } });
         }
@@ -239,4 +240,14 @@ test('a calm upload is recorded for the dashboard, and saving it keeps one recor
     assert.equal(logs().length, 1);
     assert.equal(logs()[0].vehicle_count, 5);
     assert.equal(db.videos.find((v) => v.id === video.id).analysis_summary.max_vehicles, 2);
+});
+
+test('a line count is stored with the video, and only its owner can ask for one', async () => {
+    db.videos[1].analysis_summary = { car: 2 };
+    const line = [0, 0.6, 1, 0.6];
+    assert.equal((await call(BOB, 'POST', '/api/videos/v-alice/count', { line })).status, 404);
+    assert.equal((await call(ALICE, 'POST', '/api/videos/v-alice/count', { line: [0, 0] })).status, 400);
+    assert.equal((await call(ALICE, 'POST', '/api/videos/v-alice/count', { line })).status, 202);
+    for (let i = 0; i < 100 && db.videos[1].analysis_summary.traffic?.status !== 'done'; i++) await sleep(50);
+    assert.deepEqual([db.videos[1].analysis_summary.traffic.status, db.videos[1].analysis_summary.traffic.seconds, db.videos[1].analysis_summary.car], ['done', 10, 2]);
 });

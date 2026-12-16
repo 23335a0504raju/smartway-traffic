@@ -43,3 +43,14 @@ test('WhatsApp is only sent to a configured destination', () => {
         assert.equal(whatsappRoute({ ...env, ...change }), null);
     }
 });
+
+test('the browser cannot write its own traffic measurement', () => {
+    const merged = mergeSummary({ traffic: { status: 'done' } }, { car: 1, traffic: { status: 'forged' } });
+    assert.deepEqual(merged.traffic, { status: 'done' });
+});
+
+test('a counting line needs four positions inside the picture and some length', async () => {
+    const { validLine } = await import('../src/modules/traffic/index.js');
+    assert.equal(validLine([0, 0.6, 1, 0.6]), true);
+    for (const bad of [null, [0, 0, 1], [0, 0, 2, 0], ['0', 0, 1, 0], [0.5, 0.5, 0.52, 0.5]]) assert.equal(validLine(bad), false);
+});

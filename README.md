@@ -47,19 +47,19 @@ smartway-traffic/
 ├── ai_engine/                  # Python: YOLOv8 + FastAPI
 │   ├── main.py                 # Entry point, puts the routes together
 │   ├── core/                   # Access checks, storage
-│   ├── modules/                # detection, media, analysis, streaming
+│   ├── modules/                # detection, media, analysis, streaming, counting
 │   └── tests/
 ├── backend/                    # Node: Express + Gemini + Supabase
 │   ├── index.js                # Entry point
 │   ├── src/app.js              # Puts the modules together
-│   ├── src/modules/            # members, videos, incidents, reports, alerts
+│   ├── src/modules/            # members, videos, traffic, incidents, reports, alerts
 │   ├── src/shared/             # Settings, security, storage, mail
 │   ├── migrations/             # Database schema
 │   └── tests/
 └── smarttraffic-frontend/      # React
     └── src/
         ├── app/                # Routes and layout
-        ├── features/           # auth, videos, live-detection, incidents, analytics, signals, about
+        ├── features/           # auth, videos, live-detection, traffic, incidents, analytics, signals, about
         └── shared/             # UI parts and helpers
 ```
 
@@ -107,6 +107,8 @@ cd smarttraffic-frontend && npm install && npm run dev # http://localhost:5173
 1. **Videos**: upload footage. It is analyzed in the background and appears on the Dashboard and Analytics.
 2. **Live detection**: watch the model work, pause or stop it, then save to get an AI report. A confirmed
    accident sends the alerts.
+   **Count traffic** (on a video): draw a line across the road to count what crosses it, by direction
+   and vehicle type, with an hourly estimate. See `SDLC.md` for how far to trust it.
 3. **Reports, Emergencies, Alerts**: review what was found.
 4. **Signal simulator**: try signal control methods on a four-way junction.
 

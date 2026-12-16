@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 
 from core import security  # noqa: E402  (reads env, so it must come after load_dotenv)
 from modules.analysis.routes import analysis_router  # noqa: E402
+from modules.counting.routes import counting_router  # noqa: E402
 from modules.detection import VehicleDetector  # noqa: E402
 from modules.streaming.live import streaming_router  # noqa: E402
 
@@ -52,6 +53,7 @@ def root():
 
 app.include_router(analysis_router(detector, analysis_lock))
 app.include_router(streaming_router(detector, analysis_lock))
+app.include_router(counting_router(detector, analysis_lock))
 
 if __name__ == "__main__":
     import uvicorn

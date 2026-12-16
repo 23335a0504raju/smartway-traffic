@@ -13,7 +13,7 @@ export function reportPrompt(summary, hasImage) {
         : 'summary of the measurements, accident assessment and recommendations';
     return `
 You write reports for a traffic monitoring system.
-Data from the video: ${JSON.stringify(summary)}
+Data from the video: ${JSON.stringify(summary, (key, value) => (key === 'crossings' ? undefined : value))}
 The "verification" field is the final decision on whether there was an accident:
 confirmed, clear, or unavailable (nobody could check, so claim neither). Do not contradict it.
 ${picture}

@@ -86,6 +86,21 @@ class VehicleDetector:
         for tracker in getattr(self.model.predictor, "trackers", []):
             tracker.reset()
 
+    def track_vehicles(self, frame):
+        """Just the tracked vehicles in this frame, for line counting: a list of
+        (track id, class, bottom-centre point as fractions of the frame, confidence).
+        The low threshold lets the tracker keep hold of faint and small vehicles."""
+        results = self.model.track(frame, persist=True, tracker="bytetrack.yaml", conf=0.2,
+                                   classes=self.target_classes, verbose=False)[0]
+        if not results.boxes or results.boxes.id is None:
+            return []
+        height, width = frame.shape[:2]
+        return [
+            (int(i), self.model.names[int(c)], ((x1 + x2) / 2 / width, y2 / height), float(score))
+            for (x1, _, x2, y2), i, c, score in zip(
+                results.boxes.xyxy.tolist(), results.boxes.id, results.boxes.cls, results.boxes.conf)
+        ]
+
     def assign_lane(self, bbox, frame_width):
         x1, _ , x2, _ = bbox
         center_x = (x1 + x2) / 2
