@@ -8,17 +8,19 @@ import { Badge, Button, Card, Page, Panel, Segmented } from '../../shared/ui';
 import { apiError, apiFetch } from '../../shared/api';
 import { useAuth } from '../auth';
 import {
-    ACCIDENT_SECONDS, ALL_RED, AXIS, CONTROLLERS, ROADS, YELLOW, activePlan, addAccident, addAmbulance, ambulances, clearAccident, compare, createSim, lightFor, observe,
-    priorityAxis, setFlow, setMix, stats, websterPlan,
+    ACCIDENT_SECONDS, ALL_RED, CONTROLLERS, PHASINGS, ROADS, YELLOW, activePlan, addAccident, addAmbulance, ambulances, clearAccident, compare, createSim, lightFor, observe,
+    phaseOf, priorityPhase, setFlow, setMix, stats, websterPlan,
 } from './sim/signalSim';
 import { MAX_GREEN, MAX_WAIT, MIN_GREEN } from './controllers';
 import { MAX_FLOW, loadScenario, roadFlows, roadMixes, saveScenario } from './sim/scenario';
 
-const START_FLOWS = { north: 600, south: 500, east: 200, west: 150 };
+const START_FLOWS = { north: 400, south: 350, east: 250, west: 200 };
+const PHASE_NAMES = { NS: 'North-South', EW: 'East-West', north: 'North', south: 'South', east: 'East', west: 'West' };
+const greens = (phasing, plan) => (plan ? phasing.phases.map((phase) => `${plan[phase]}s`).join(' / ') : 'As needed');
 const CLOSURES = [{ value: 30, label: '30s' }, { value: ACCIDENT_SECONDS, label: `${ACCIDENT_SECONDS}s` }, { value: Infinity, label: 'Until cleared' }];
 const AMBULANCE_STATE = { queued: 'held in the queue', approaching: 'approaching', crossing: 'crossing the junction' };
 const snapshot = (sim) => ({
-    ...stats(sim), time: sim.time, signal: { ...sim.signal }, priority: priorityAxis(sim),
+    ...stats(sim), time: sim.time, signal: { ...sim.signal }, priority: priorityPhase(sim),
     plan: activePlan(sim), accident: sim.accident && { ...sim.accident },
     ambulances: ambulances(sim), ambulancesThrough: sim.ambulanceDelays,
     roads: observe(sim).roads,
@@ -31,8 +33,8 @@ const snapshot = (sim) => ({
 });
 
 /** A new simulation of the scenario: road traffic, vehicle mix and any closed road. */
-const buildSim = (mode, flows, scenario) => {
-    const sim = createSim({ flows, controller: mode, mixes: roadMixes(scenario.roads) });
+const buildSim = (mode, phasingId, flows, scenario) => {
+    const sim = createSim({ flows, controller: mode, phasing: phasingId, mixes: roadMixes(scenario.roads) });
     if (scenario.blocked) addAccident(sim, scenario.blocked.road, Infinity);
     return sim;
 };
@@ -44,9 +46,10 @@ const SignalSimPage = () => {
     const [flows, setFlows] = useState(() => roadFlows(START_FLOWS, scenario.roads));
     const [mode, setMode] = useState('webster');
     const [speed, setSpeed] = useState(2);
+    const [phasingId, setPhasingId] = useState('single');
     const [closure, setClosure] = useState(ACCIDENT_SECONDS);
     const [running, setRunning] = useState(true);
-    const [first] = useState(() => buildSim('webster', flows, scenario));
+    const [first] = useState(() => buildSim('webster', 'single', flows, scenario));
     const simRef = useRef(first);
     const [now, setNow] = useState(() => snapshot(first));
     const [videos, setVideos] = useState(null);
@@ -54,12 +57,13 @@ const SignalSimPage = () => {
 
     const onTick = useCallback(() => setNow(snapshot(simRef.current)), []);
     const results = useMemo(
-        () => compare(flows, 1, 900, { mixes: roadMixes(scenario.roads), blocked: scenario.blocked?.road }),
-        [flows, scenario],
+        () => compare(flows, 1, 900, { mixes: roadMixes(scenario.roads), blocked: scenario.blocked?.road, phasing: phasingId }),
+        [flows, scenario, phasingId],
     );
     // a closed road asks for no green
     const closed = now.accident?.road;
-    const webster = websterPlan(closed ? { ...flows, [closed]: 0 } : flows);
+    const phasing = PHASINGS[phasingId];
+    const webster = websterPlan(flows, phasing, closed);
 
     useEffect(() => {
         apiFetch('/api/videos')
@@ -74,8 +78,8 @@ const SignalSimPage = () => {
         saveScenario(window.localStorage, user?.email, scenario);
     }, [scenario, user?.email]);
 
-    const restart = (nextMode = mode, nextFlows = flows, nextScenario = scenario) => {
-        simRef.current = buildSim(nextMode, nextFlows, nextScenario);
+    const restart = (nextMode = mode, nextFlows = flows, nextScenario = scenario, nextPhasing = phasingId) => {
+        simRef.current = buildSim(nextMode, nextPhasing, nextFlows, nextScenario);
         onTick();
     };
 
@@ -95,6 +99,11 @@ const SignalSimPage = () => {
     const changeMode = (next) => {
         setMode(next);
         restart(next);
+    };
+
+    const changePhasing = (next) => {
+        setPhasingId(next);
+        restart(mode, flows, scenario, next);
     };
 
     const applyVideo = ({ road, data, blocked }) => {
@@ -123,7 +132,7 @@ const SignalSimPage = () => {
     const { signal, plan, accident } = now;
     const roadName = accident && accident.road[0].toUpperCase() + accident.road.slice(1);
     // a queue-based green has no set length, so show how long it has lasted
-    const limit = signal.stage === 'green' ? plan?.[signal.axis] : signal.stage === 'yellow' ? YELLOW : ALL_RED;
+    const limit = signal.stage === 'green' ? plan?.[signal.phase] : signal.stage === 'yellow' ? YELLOW : ALL_RED;
     const clock = limit === undefined ? `${Math.floor(signal.elapsed)}s so far` : `${Math.max(0, Math.ceil(limit - signal.elapsed))}s`;
     const tone = { green: 'success', yellow: 'warning', allred: 'danger' }[signal.stage];
     const [best, ...others] = Object.keys(results).sort((a, b) => results[a].wait - results[b].wait);
@@ -139,7 +148,7 @@ const SignalSimPage = () => {
                             <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-line bg-danger-soft px-4 py-2 text-sm text-danger">
                                 <span className="font-semibold">Accident on the {roadName} road</span>
                                 <span>
-                                    {mode === 'webster' && `Lane closed. Signals re-timed to N-S ${plan.NS}s, E-W ${plan.EW}s.`}
+                                    {mode === 'webster' && `Lane closed. Signals re-timed to ${phasing.phases.map((phase) => `${PHASE_NAMES[phase]} ${plan[phase]}s`).join(', ')}.`}
                                     {mode === 'fixed' && 'Lane closed. Fixed timing does not react.'}
                                     {mode === 'queue' && 'Lane closed. Its vehicles no longer count as demand.'}
                                     {Number.isFinite(accident.until) ? ` Clears in ${Math.max(0, Math.ceil(accident.until - now.time))}s.` : ` Closed until you clear it${scenario.blocked ? ` (from ${scenario.blocked.name})` : ''}.`}
@@ -147,7 +156,7 @@ const SignalSimPage = () => {
                                 <Button variant="secondary" size="sm" className="ml-auto" onClick={clearRoad}>Road is clear</Button>
                             </div>
                         )}
-                        <div className="h-[55dvh] min-h-80">
+                        <div className="h-[72dvh] min-h-[26rem]">
                             <JunctionScene simRef={simRef} speed={speed} running={running} onTick={onTick} />
                         </div>
                         <div className="flex flex-wrap items-center gap-3 border-t border-line p-3">
@@ -157,7 +166,7 @@ const SignalSimPage = () => {
                             <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
                                 {now.priority && <Badge tone="danger">Ambulance priority</Badge>}
                                 <Badge tone={tone}>
-                                    {signal.stage === 'allred' ? 'All red' : `${signal.axis === 'NS' ? 'North-South' : 'East-West'} ${signal.stage}`}
+                                    {signal.stage === 'allred' ? 'All red' : `${PHASE_NAMES[signal.phase]} ${signal.stage}`}
                                     {!now.priority && ` ${clock}`}
                                 </Badge>
                             </div>
@@ -171,7 +180,7 @@ const SignalSimPage = () => {
                             <thead className="text-left text-xs text-muted">
                                 <tr className="border-b border-line">
                                     <th className="px-5 py-2 font-medium">Controller</th>
-                                    <th className="px-2 py-2 font-medium">Green N-S / E-W</th>
+                                    <th className="px-2 py-2 font-medium">Green: {phasing.phases.map((phase) => (phase.length > 2 ? phase[0].toUpperCase() : phase)).join(' / ')}</th>
                                     <th className="px-2 py-2 font-medium">Passed</th>
                                     <th className="px-5 py-2 text-right font-medium">Average wait</th>
                                 </tr>
@@ -180,7 +189,7 @@ const SignalSimPage = () => {
                                 {Object.entries(results).map(([id, r]) => (
                                     <tr key={id} className="border-b border-line last:border-0">
                                         <td className="px-5 py-2.5 font-medium">{CONTROLLERS[id].label}</td>
-                                        <td className="px-2 py-2.5">{r.plan ? `${r.plan.NS}s / ${r.plan.EW}s` : 'As needed'}</td>
+                                        <td className="px-2 py-2.5">{greens(phasing, r.plan)}</td>
                                         <td className="px-2 py-2.5">{r.passed}</td>
                                         <td className="px-5 py-2.5 text-right font-semibold">{r.wait.toFixed(1)}s</td>
                                     </tr>
@@ -205,13 +214,20 @@ const SignalSimPage = () => {
                         <p className="mt-2 text-xs text-muted">{Math.floor(now.time / 60)} min {Math.floor(now.time % 60)}s simulated</p>
                     </Panel>
 
+                    <Panel title="Signal phases">
+                        <Segmented value={phasingId} onChange={changePhasing} options={Object.values(PHASINGS).map((p) => ({ value: p.id, label: p.label }))} />
+                        <p className="mt-3 text-xs text-muted">
+                            {phasing.turns ? 'Each road gets the green in turn and may go left, straight or right.' : 'North and South move together, then East and West. Straight through only.'}
+                        </p>
+                    </Panel>
+
                     <Panel title="Signal timing">
-                        <Segmented value={mode} onChange={changeMode} options={[{ value: 'webster', label: 'Webster' }, { value: 'queue', label: 'Queue-based' }, { value: 'fixed', label: 'Fixed 30s' }]} />
+                        <Segmented value={mode} onChange={changeMode} options={[{ value: 'webster', label: 'Webster' }, { value: 'queue', label: 'Queue-based' }, { value: 'fixed', label: `Fixed ${phasing.fixedPlan[phasing.phases[0]]}s` }]} />
                         {mode === 'webster' && (
-                            <p className="mt-3 text-xs text-muted">Cycle {webster.cycle}s. Flow ratio {webster.ratio.toFixed(2)}. Green time is split by the busiest road on each axis.</p>
+                            <p className="mt-3 text-xs text-muted">Cycle {webster.cycle}s. Flow ratio {webster.ratio.toFixed(2)}. Green time is split by the busiest road in each phase.</p>
                         )}
                         {mode === 'queue' && (
-                            <p className="mt-3 text-xs text-muted">Watches queues, arrivals and waiting times. Green lasts {MIN_GREEN} to {MAX_GREEN}s while the other side has traffic, and anyone standing {MAX_WAIT}s is served next.</p>
+                            <p className="mt-3 text-xs text-muted">Watches queues, arrivals and waiting times. Green lasts {MIN_GREEN} to {MAX_GREEN}s while others wait, and anyone standing {MAX_WAIT}s is served next.</p>
                         )}
                     </Panel>
 
@@ -220,7 +236,7 @@ const SignalSimPage = () => {
                             {ROADS.map((road) => (
                                 <label key={road} className="block">
                                     <span className="flex justify-between text-xs">
-                                        <span className="font-medium capitalize">{road} <span className="font-normal text-muted">({AXIS[road] === 'NS' ? 'N-S' : 'E-W'})</span></span>
+                                        <span className="font-medium capitalize">{road}{!phasing.turns && <span className="font-normal text-muted"> ({PHASE_NAMES[phaseOf(phasing, road)]})</span>}</span>
                                         <span className="tabular-nums text-muted">{flows[road]}/h, {now.queues[road]} waiting{accident?.road === road && ', road closed'}</span>
                                     </span>
                                     <input type="range" min="0" max={MAX_FLOW} step="10" value={flows[road]} onChange={(e) => changeFlow(road, Number(e.target.value))} className="w-full accent-[var(--data)]" />
@@ -248,7 +264,7 @@ const SignalSimPage = () => {
                         </div>
                     </Panel>
 
-                    <Panel title="Send an ambulance" description="It gets a green light on its road">
+                    <Panel title="Send an ambulance" description="It gets the green as soon as it is safe">
                         <div className="grid grid-cols-2 gap-2">
                             {ROADS.map((road) => (
                                 <Button key={road} variant="secondary" size="sm" className="capitalize" onClick={() => { act((sim) => addAmbulance(sim, road)); setRunning(true); }}>{road}</Button>

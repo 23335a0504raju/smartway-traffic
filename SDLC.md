@@ -55,18 +55,30 @@ Each of the three applications is a modular monolith. See the README for the lay
 The browser cannot write these numbers, and each admin has a daily limit.
 
 ### Signal simulator
-Runs entirely in the browser with its own traffic model. Three controllers, one file each in
+Runs entirely in the browser with its own traffic model. There are two ways to phase the signals:
+
+* **One road at a time** (the default): each road gets the green in turn, and its vehicles go left,
+  straight or right. All arrows of a road light together; there are no separate turn lanes or turn-only
+  phases. By default 20% turn left and 20% right. Videos do not measure turns.
+* **Opposite roads together**: north with south, then east with west, straight-through only.
+
+The first has much less capacity, so benchmarks scale demand to 60% for it; results of the two are not
+directly comparable. The 3D view (`features/signals/scene/`) only draws what the model says: countdowns,
+standing and arriving vehicles per road, queue shading, the ambulance's path and a closed road.
+Pedestrians are decoration and affect nothing.
+
+Three controllers, one file each in
 `features/signals/controllers/`, are compared on identical, seeded arrivals. A controller only reads an
 observation of the junction and says whether the green should end; yellow (3 s), all-red (2 s) and
 ambulance priority are enforced by the model for all of them.
 
 | Controller | Rule |
 |---|---|
-| Fixed time | 30 s each way |
+| Fixed time | 20 s per road, or 30 s per pair of roads |
 | Webster | Cycle and split from the hourly demand set for each road; a closed road gets no share |
-| Queue-based | From queues, recent arrivals and waiting times. At least 7 s of green; rests while the other side is empty; changes when its own side is empty, after 60 s, when someone has stood 90 s, or when the other side's score exceeds 2.5 times its own plus 4 |
+| Queue-based | From queues, recent arrivals and waiting times. At least 7 s of green; rests while nobody else is waiting; changes when its own side is empty, after 60 s, when someone has stood 120 s (once it has had 25 s), or when another phase's score exceeds 4 times its own plus 4. The next green goes to whoever is overdue, else to the most demand |
 
-The queue-based thresholds were chosen by trying a few values on seeds 101 to 130. Benchmarks use other
+The queue-based thresholds were chosen by trying a few values on seeds 101 to 115. Benchmarks use other
 seeds. It sees every vehicle on the 90 m approach perfectly, which real detectors would not.
 
 A counted direction can be loaded into one road: the hourly estimate becomes its arrival rate (capped at

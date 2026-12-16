@@ -42,7 +42,7 @@ export const Experiments = ({ history }) => (
         <Table head={['Run', 'Scenario', ...Object.values(CONTROLLERS).map((c) => c.label)]} empty="No comparison has been run yet."
             rows={history.flatMap((run) => run.results.map((s, i) => [
                 `${run.at}-${s.id}`,
-                i === 0 ? <span>{formatDateTime(run.at)} <Badge>{run.seeds} seeds</Badge></span> : '',
+                i === 0 ? <span>{formatDateTime(run.at)} <Badge>{run.seeds} seeds, {run.phasing === 'single' ? 'one road at a time' : 'two phases'}</Badge></span> : '',
                 s.label,
                 ...Object.keys(CONTROLLERS).map((id) => s.results[id].wait.mean.toFixed(1)),
             ]))} />

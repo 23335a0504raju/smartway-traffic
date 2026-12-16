@@ -95,7 +95,7 @@ const AnalyticsPage = () => {
       {logs && (
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
           <AccidentRecords logs={rows} />
-          <Congestion videos={videos.filter((v) => new Date(v.created_at) >= range.since)} capacity={SATURATION} />
+          <Congestion videos={videos.filter((v) => new Date(v.created_at) >= range.since)} capacity={SATURATION.paired} />
           <div className="lg:col-span-2"><Experiments history={history} /></div>
         </div>
       )}

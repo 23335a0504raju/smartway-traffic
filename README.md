@@ -2,7 +2,7 @@
 
 **Smart Way Traffic** is an intelligent, AI-powered traffic management system designed to analyze traffic flow in real-time, detect congestion, and identify emergency situations (accidents, fires, rollovers) using computer vision and Generative AI. 
 
-The system provides a comprehensive dashboard for city planners and traffic controllers, featuring live video analysis, forensic accident reporting via Google Gemini, and a 3D signal simulator that compares fixed signal timing with Webster's method.
+The system provides a comprehensive dashboard for city planners and traffic controllers, featuring live video analysis, forensic accident reporting via Google Gemini, and a 3D signal simulator that compares fixed timing, Webster's method and queue-based control.
 
 ---
 
@@ -114,7 +114,8 @@ cd smarttraffic-frontend && npm install && npm run dev # http://localhost:5173
    and vehicle type, with an hourly estimate. See `SDLC.md` for how far to trust it.
 3. **Reports, Emergencies, Alerts**: review what was found.
 4. **Signal simulator**: compare fixed time, Webster's method and a queue-based controller on a four-way
-   junction. "Traffic from a video" loads
+   junction, with one road at a time (with turns) or opposite roads together. The 3D view shows countdowns,
+   queues, ambulance and accident, and has overview, top and follow-ambulance cameras. "Traffic from a video" loads
    a counted direction into one road (rate, vehicle mix, data quality). A road can be closed only for a
    video whose accident was confirmed, and only when you tick the box. This is a scenario, not live control.
 

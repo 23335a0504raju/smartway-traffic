@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CONTROLLERS, MAX_GREEN, MAX_WAIT, MIN_GREEN, ALL_RED, YELLOW } from './index.js';
+import { CONTROLLERS, FAIR_GREEN, PHASINGS, MAX_GREEN, MAX_WAIT, MIN_GREEN, ALL_RED, YELLOW } from './index.js';
 import { ROADS, addAccident, advance, compare, createSim, lightFor, observe } from '../sim/signalSim.js';
 
-const road = (axis, queue = 0, extra = {}) => ({ axis, queue, approaching: 0, longestWait: queue ? 10 : 0, arrivalRate: 0, ...extra });
+const road = (queue = 0, extra = {}) => ({ queue, approaching: 0, longestWait: queue ? 10 : 0, arrivalRate: 0, ...extra });
 const seen = (elapsed, north, east, blocked = null) => ({
-    signal: { axis: 'NS', elapsed }, blocked,
-    roads: { north: road('NS', ...north), south: road('NS'), east: road('EW', ...east), west: road('EW') },
+    signal: { phase: 'NS', elapsed }, blocked, phasing: PHASINGS.paired,
+    roads: { north: road(...north), south: road(), east: road(...east), west: road() },
 });
 const { greenDone } = CONTROLLERS.queue;
 
@@ -21,12 +21,14 @@ test('rests in green while the other side is empty', () => {
 
 test('a slightly longer queue on the other side is not enough to change', () => {
     assert.equal(greenDone(seen(20, [6], [8])), false);
-    assert.equal(greenDone(seen(20, [3], [14])), true);
+    assert.equal(greenDone(seen(20, [2], [18])), true);
 });
 
 test('a quiet road is served after the maximum wait or green', () => {
-    assert.equal(greenDone(seen(20, [30], [1])), false);
-    assert.equal(greenDone(seen(20, [30], [1, { longestWait: MAX_WAIT }])), true);
+    assert.equal(greenDone(seen(30, [30], [1])), false);
+    assert.equal(greenDone(seen(30, [30], [1, { longestWait: MAX_WAIT }])), true);
+    // but not before the current queue has had a fair turn
+    assert.equal(greenDone(seen(FAIR_GREEN - 1, [30], [1, { longestWait: MAX_WAIT }])), false);
     assert.equal(greenDone(seen(MAX_GREEN, [30], [1])), true);
 });
 
@@ -41,8 +43,8 @@ test('in the model: safe changes, and a quiet road still gets its turn', () => {
     let longest = 0;
     for (let i = 0; i < 9000; i++) {
         advance(sim, 0.1);
-        const { stage, axis } = sim.signal;
-        if (stages.at(-1)?.stage !== stage) stages.push({ stage, axis, at: sim.time });
+        const { stage, phase } = sim.signal;
+        if (stages.at(-1)?.stage !== stage) stages.push({ stage, phase, at: sim.time });
         longest = Math.max(longest, observe(sim).roads.east.longestWait);
         // the two axes are never open together
         const open = (roads) => roads.some((r) => lightFor(sim, r) !== 'red');
@@ -63,7 +65,7 @@ test('the queue controller reacts to a closed road and serves the rest', () => {
     const sim = createSim({ flows: { north: 600, south: 0, east: 400, west: 400 }, controller: 'queue' });
     addAccident(sim, 'north', Infinity);
     advance(sim, 300);
-    assert.equal(sim.signal.axis, 'EW');
+    assert.equal(sim.signal.phase, 'EW');
 });
 
 test('all three run the same arrivals', () => {

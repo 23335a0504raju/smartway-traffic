@@ -45,7 +45,7 @@ test('the saturation flow used by Webster matches the model', () => {
     const start = sim.finished;
     advance(sim, 600);
     const measured = (sim.finished - start) * 6;
-    assert.ok(Math.abs(measured - SATURATION) / SATURATION < 0.12, `measured ${measured} per hour`);
+    assert.ok(Math.abs(measured - SATURATION.paired) / SATURATION.paired < 0.12, `measured ${measured} per hour`);
 });
 
 test('Webster waits less than fixed timing when roads are uneven', () => {

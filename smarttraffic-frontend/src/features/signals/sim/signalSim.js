@@ -1,16 +1,18 @@
 // A four-way junction, simulated. No drawing here, so it can be tested and also run
 // ahead of the screen to compare signal controllers. The same inputs give the same result.
-// Units: metres and seconds. Traffic keeps left and goes straight through.
+// Units: metres and seconds. Traffic keeps left.
 // Who gets the green is decided in ../controllers; safety timing is enforced here.
-import { ALL_RED, CONTROLLERS, FIXED_PLAN, YELLOW } from '../controllers/index.js';
+import { ALL_RED, CONTROLLERS, PHASINGS, ROADS, YELLOW, phaseOf } from '../controllers/index.js';
 
-export { ALL_RED, CONTROLLERS, FIXED_PLAN, SATURATION, YELLOW, websterPlan } from '../controllers/index.js';
-
-export const ROADS = ['north', 'south', 'east', 'west'];
-export const AXIS = { north: 'NS', south: 'NS', east: 'EW', west: 'EW' };
+export { ALL_RED, CONTROLLERS, PHASINGS, ROADS, SATURATION, YELLOW, phaseOf, websterPlan } from '../controllers/index.js';
 
 export const STOP_LINE = 90; // metres from where a vehicle enters
-export const PATH_END = 184; // where it leaves, past the junction
+export const PATH_END = 184; // where a vehicle going straight leaves, past the junction
+export const BOX = 7; // the junction reaches this far from its middle
+// metres driven inside the junction: a left turn is short, a right turn crosses over
+export const CROSSING = { straight: 2 * BOX, left: (Math.PI / 2) * 3.5, right: (Math.PI / 2) * 10.5 };
+const TURN_SPEED = { left: 6, right: 8 };
+export const TURN_SHARE = { left: 0.2, right: 0.2 }; // of the vehicles, where turns are allowed
 const STEP = 0.1;
 const PRIORITY_MIN_GREEN = 5; // shortest green cut short for an ambulance
 export const ACCIDENT_SECONDS = 90; // how long a crash blocks its lane before it is cleared
@@ -38,15 +40,18 @@ function random(seed) {
     };
 }
 
-export function createSim({ flows, controller = 'fixed', plan = FIXED_PLAN, seed = 1, priority = true, mixes = {} }) {
+export function createSim({ flows, controller = 'fixed', phasing = 'paired', plan, seed = 1, priority = true, mixes = {} }) {
+    const chosen = PHASINGS[phasing];
     const lanes = Object.fromEntries(ROADS.map((road, i) => {
-        // each road has its own generator, so arrivals do not depend on the signals
+        // each road has its own generators, so arrivals do not depend on the signals
         const next = random(seed * 97 + i);
-        return [road, { road, next, mix: mixes[road] || MIX, vehicles: [], waiting: [], arrivals: [], arrival: null }];
+        const turns = random(seed * 193 + i);
+        return [road, { road, next, turns, mix: mixes[road] || MIX, vehicles: [], waiting: [], arrivals: [], arrival: null }];
     }));
     const sim = {
-        time: 0, flows: { ...flows }, planFlows: { ...flows }, controller, plan: { NS: plan.NS, EW: plan.EW }, priority, accident: null,
-        signal: { axis: 'NS', stage: 'green', elapsed: 0 },
+        time: 0, flows: { ...flows }, planFlows: { ...flows }, controller, phasing: chosen,
+        plan: { ...(plan || chosen.fixedPlan) }, priority, accident: null,
+        signal: { phase: chosen.phases[0], stage: 'green', elapsed: 0 },
         lanes, nextId: 1, finished: 0, delayFinished: 0, travelFinished: 0, stops: 0, maxQueue: 0, ambulanceDelays: [],
     };
     for (const lane of Object.values(lanes)) lane.arrival = gap(sim, lane);
@@ -84,9 +89,17 @@ function pickType(mix, value) {
     return 'car';
 }
 
-const newVehicle = (sim, type) => ({
-    id: sim.nextId++, type, ...VEHICLES[type], arrived: sim.time, s: 0, v: 0, committed: false,
+const newVehicle = (sim, type, turn = 'straight') => ({
+    id: sim.nextId++, type, ...VEHICLES[type], turn, end: PATH_END - CROSSING.straight + CROSSING[turn],
+    arrived: sim.time, s: 0, v: 0, committed: false,
 });
+
+/** Which way the next arrival is going. Drawn even when unused, so phasings stay comparable. */
+function pickTurn(sim, lane) {
+    const value = lane.turns();
+    if (!sim.phasing.turns) return 'straight';
+    return value < TURN_SHARE.left ? 'left' : value < TURN_SHARE.left + TURN_SHARE.right ? 'right' : 'straight';
+}
 
 export function addAmbulance(sim, road) {
     // ahead of those still waiting to enter
@@ -117,19 +130,21 @@ export function observe(sim) {
             else approaching++; // moving, anywhere on the approach
         }
         const arrivalRate = lane.arrivals.filter((t) => t > sim.time - RATE_WINDOW).length / window;
-        return [road, { axis: AXIS[road], queue, approaching, longestWait: sim.time - since, arrivalRate }];
+        return [road, { queue, approaching, longestWait: sim.time - since, arrivalRate }];
     }));
     return {
         time: sim.time,
         // half a step of slack, so a 30 s green is 30 s despite rounding
-        signal: { axis: sim.signal.axis, elapsed: sim.signal.elapsed + STEP / 2 },
-        flows: sim.planFlows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null, roads,
+        signal: { phase: sim.signal.phase, elapsed: sim.signal.elapsed + STEP / 2 },
+        phasing: sim.phasing, flows: sim.planFlows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null, roads,
     };
 }
 
 /** The green times in force, or null for a controller that has no plan. */
 export function activePlan(sim) {
-    return CONTROLLERS[sim.controller].plan({ flows: sim.planFlows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null });
+    return CONTROLLERS[sim.controller].plan({
+        phasing: sim.phasing, flows: sim.planFlows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null,
+    });
 }
 
 /** Every ambulance still on its way, the one that has been there longest first. */
@@ -154,40 +169,48 @@ export function ambulances(sim) {
 }
 
 /**
- * The axis that needs the green for an ambulance, if any. With several, the one
+ * The phase that needs the green for an ambulance, if any. With several, the one
  * that has been there longest goes first. Changes still pass through yellow and all-red.
  */
-export function priorityAxis(sim) {
+export function priorityPhase(sim) {
     if (!sim.priority) return null;
     const first = ambulances(sim).find((a) => !a.stuck && a.state !== 'crossing');
-    return first ? AXIS[first.road] : null;
+    return first ? phaseOf(sim.phasing, first.road) : null;
 }
 
 export function lightFor(sim, road) {
-    if (sim.signal.stage === 'allred' || AXIS[road] !== sim.signal.axis) return 'red';
+    if (sim.signal.stage === 'allred' || !sim.phasing.roads[sim.signal.phase].includes(road)) return 'red';
     return sim.signal.stage;
 }
 
 function stepSignal(sim) {
     const s = sim.signal;
     s.elapsed += STEP;
-    const wanted = priorityAxis(sim);
+    const wanted = priorityPhase(sim);
     const done = (limit) => s.elapsed >= limit - STEP / 2;
     if (s.stage === 'green') {
         const change = wanted
-            ? wanted !== s.axis && done(PRIORITY_MIN_GREEN)
+            ? wanted !== s.phase && done(PRIORITY_MIN_GREEN)
             : CONTROLLERS[sim.controller].greenDone(observe(sim));
         if (change) Object.assign(s, { stage: 'yellow', elapsed: 0 });
     } else if (s.stage === 'yellow') {
         if (done(YELLOW)) Object.assign(s, { stage: 'allred', elapsed: 0 });
     } else if (done(ALL_RED)) {
-        Object.assign(s, { stage: 'green', elapsed: 0, axis: wanted || (s.axis === 'NS' ? 'EW' : 'NS') });
+        const phase = wanted || CONTROLLERS[sim.controller].next(observe(sim));
+        Object.assign(s, { stage: 'green', elapsed: 0, phase });
     }
+}
+
+/** A turning vehicle slows in time to take the corner; otherwise it keeps its own top speed. */
+function targetSpeed(v) {
+    if (v.turn === 'straight' || v.s > STOP_LINE + CROSSING[v.turn]) return v.speed;
+    const before = Math.max(0, STOP_LINE - v.s);
+    return Math.min(v.speed, Math.sqrt(TURN_SPEED[v.turn] ** 2 + 3 * before));
 }
 
 /** Acceleration behind an obstacle `distance` ahead moving at `speed` (Intelligent Driver Model). */
 function accelerate(v, distance, speed) {
-    const free = 1 - (v.v / v.speed) ** 4;
+    const free = 1 - (v.v / targetSpeed(v)) ** 4;
     if (distance === Infinity) return v.accel * free;
     const wanted = 2 + Math.max(0, v.v * 1.1 + (v.v * (v.v - speed)) / (2 * Math.sqrt(v.accel * 3)));
     return v.accel * (free - (wanted / Math.max(distance, 0.1)) ** 2);
@@ -195,7 +218,7 @@ function accelerate(v, distance, speed) {
 
 function stepLane(sim, lane) {
     if (sim.time >= lane.arrival) {
-        lane.waiting.push(newVehicle(sim, pickType(lane.mix, lane.next())));
+        lane.waiting.push(newVehicle(sim, pickType(lane.mix, lane.next()), pickTurn(sim, lane)));
         lane.arrivals.push(sim.time);
         while (lane.arrivals[0] <= sim.time - RATE_WINDOW) lane.arrivals.shift();
         lane.arrival += gap(sim, lane);
@@ -232,9 +255,11 @@ function stepLane(sim, lane) {
             sim.stops++;
         } else if (v.halted && v.v > 3) v.halted = false;
     }
-    while (lane.vehicles.length && lane.vehicles[0].s >= PATH_END) {
-        const v = lane.vehicles.shift();
-        const delay = Math.max(0, sim.time - v.arrived - PATH_END / v.speed);
+    // turning changes the length of the way out, so they do not always leave in order
+    const gone = lane.vehicles.filter((v) => v.s >= v.end);
+    if (gone.length) lane.vehicles = lane.vehicles.filter((v) => v.s < v.end);
+    for (const v of gone) {
+        const delay = Math.max(0, sim.time - v.arrived - v.end / v.speed);
         sim.finished++;
         sim.delayFinished += delay;
         sim.travelFinished += sim.time - v.arrived;
@@ -291,9 +316,9 @@ export function stats(sim) {
 }
 
 /** Runs the same traffic under every controller. */
-export function compare(flows, seed = 1, seconds = 900, { mixes, blocked } = {}) {
+export function compare(flows, seed = 1, seconds = 900, { mixes, blocked, phasing } = {}) {
     return Object.fromEntries(Object.keys(CONTROLLERS).map((controller) => {
-        const sim = createSim({ flows, controller, seed, mixes });
+        const sim = createSim({ flows, controller, phasing, seed, mixes });
         if (blocked) addAccident(sim, blocked, Infinity);
         advance(sim, seconds);
         return [controller, { plan: activePlan(sim), ...stats(sim) }];

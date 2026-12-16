@@ -4,6 +4,8 @@ import { CONTROLLERS, addAccident, addAmbulance, advance, changeDemand, createSi
 
 export const DURATION = 900; // simulated seconds per run
 export const DEFAULT_SEEDS = 10;
+// with one road at a time the junction carries much less, so it gets this share of the traffic
+export const DEMAND_SCALE = { paired: 1, single: 0.6 };
 
 const flows = (north, south, east, west) => ({ north, south, east, west });
 
@@ -42,10 +44,14 @@ function apply(sim, event) {
     else addAmbulance(sim, event.road);
 }
 
-export function runScenario(scenario, controller, seed, duration = DURATION) {
-    const sim = createSim({ flows: scenario.flows, controller, seed });
+export function runScenario(scenario, controller, seed, duration = DURATION, phasing = 'paired') {
+    const scale = DEMAND_SCALE[phasing];
+    const flows = Object.fromEntries(Object.entries(scenario.flows).map(([road, flow]) => [road, Math.round(flow * scale)]));
+    const sim = createSim({ flows, controller, phasing, seed });
     for (let t = 0; t < duration; t++) {
-        for (const event of scenario.events || []) if (event.at === t) apply(sim, event);
+        for (const event of scenario.events || []) {
+            if (event.at === t) apply(sim, event.flow === undefined ? event : { ...event, flow: Math.round(event.flow * scale) });
+        }
         advance(sim, 1);
     }
     return stats(sim);
@@ -62,14 +68,14 @@ export function meanAndSpread(values) {
  * Every controller sees the same arrivals for a given seed, so `change` compares like
  * with like: the difference of the means from fixed time, in percent.
  */
-export function benchmark({ scenarios = SCENARIOS, seeds = DEFAULT_SEEDS, duration = DURATION, onProgress } = {}) {
+export function benchmark({ scenarios = SCENARIOS, seeds = DEFAULT_SEEDS, duration = DURATION, phasing = 'single', onProgress } = {}) {
     const ids = Object.keys(CONTROLLERS);
     let done = 0;
     return scenarios.map((scenario) => {
         const runs = Object.fromEntries(ids.map((id) => [id, []]));
         for (let seed = 1; seed <= seeds; seed++) {
             for (const id of ids) {
-                runs[id].push(runScenario(scenario, id, seed, duration));
+                runs[id].push(runScenario(scenario, id, seed, duration, phasing));
                 onProgress?.(++done / (scenarios.length * seeds * ids.length));
             }
         }

@@ -3,7 +3,7 @@ import { FiPlay } from 'react-icons/fi';
 import MetricBars from './MetricBars';
 import { addToHistory, loadHistory } from './benchmark/history';
 import { DURATION, METRICS, SCENARIOS } from './benchmark/run';
-import { CONTROLLERS } from './controllers';
+import { CONTROLLERS, PHASINGS } from './controllers';
 import { Badge, Button, Card, EmptyState, ErrorState, Page, Panel, Segmented, inputClass } from '../../shared/ui';
 import { useAuth } from '../auth';
 import { formatDateTime } from '../../shared/traffic';
@@ -45,6 +45,7 @@ const ComparePage = () => {
     const { user } = useAuth();
     const [history, setHistory] = useState(() => loadHistory(window.localStorage, user?.email));
     const [seeds, setSeeds] = useState(10);
+    const [phasing, setPhasing] = useState('single');
     const [progress, setProgress] = useState(null); // null when not running
     const [error, setError] = useState(null);
     const [chosen, setChosen] = useState('normal');
@@ -58,7 +59,7 @@ const ComparePage = () => {
         worker.current = new Worker(new URL('./benchmark/worker.js', import.meta.url), { type: 'module' });
         worker.current.onmessage = ({ data }) => {
             if (data.progress !== undefined) return setProgress(data.progress);
-            setHistory(addToHistory(window.localStorage, user?.email, { at: new Date().toISOString(), seeds, results: data.results }));
+            setHistory(addToHistory(window.localStorage, user?.email, { at: new Date().toISOString(), seeds, phasing, results: data.results }));
             setProgress(null);
             worker.current.terminate();
         };
@@ -67,16 +68,19 @@ const ComparePage = () => {
             setProgress(null);
             worker.current.terminate();
         };
-        worker.current.postMessage({ seeds });
+        worker.current.postMessage({ seeds, phasing });
     };
 
     const latest = history[0];
+    // runs saved before there was a choice used two phases
+    const ranWith = PHASINGS[latest?.phasing || 'paired'];
     const scenario = latest?.results.find((s) => s.id === chosen) || latest?.results[0];
     const running = progress !== null;
 
     return (
         <Page title="Compare controllers" description="Fixed time, Webster's method and the queue-based controller on identical traffic."
             actions={<div className="flex flex-wrap items-center gap-2">
+                <Segmented value={phasing} onChange={setPhasing} options={Object.values(PHASINGS).map((p) => ({ value: p.id, label: p.label }))} />
                 <Segmented value={seeds} onChange={setSeeds} options={SEEDS.map((n) => ({ value: n, label: `${n} seeds` }))} />
                 <Button icon={<FiPlay />} loading={running} onClick={run}>{running ? `Running ${Math.round(progress * 100)}%` : 'Run comparison'}</Button>
             </div>}>
@@ -88,7 +92,7 @@ const ComparePage = () => {
             ) : (
                 <>
                     <p className="mb-3 text-sm text-muted">
-                        <Badge>Simulated</Badge> Run on {formatDateTime(latest.at)} with {latest.seeds} seeds. Values are averages across seeds;
+                        <Badge>Simulated</Badge> Run on {formatDateTime(latest.at)} with {latest.seeds} seeds, {ranWith.label.toLowerCase()}. Values are averages across seeds;
                         hover a bar for the spread. These describe this model, not a real road.
                     </p>
                     <Panel title="Scenario"
@@ -108,7 +112,7 @@ const ComparePage = () => {
                         )}
                     </Panel>
                     <p className="mt-3 text-xs text-muted">
-                        One lane per road, straight-through traffic, and controllers that see every vehicle. Webster is planned from the
+                        One lane per road, {ranWith.turns ? 'a fifth of vehicles turning left and a fifth right, 60% of the usual traffic,' : 'straight-through traffic,'} and controllers that see every vehicle. Webster is planned from the
                         demand at the start and is not told about a surge. Travel time covers only vehicles that got through.
                     </p>
                 </>
