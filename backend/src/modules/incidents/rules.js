@@ -1,6 +1,6 @@
 // Decisions about an analysis result. No database or network calls, so they can be tested.
 
-const VEHICLE_KEYS = ['car', 'bus', 'truck', 'motorcycle', 'bicycle', 'train', 'airplane', 'boat'];
+const VEHICLE_KEYS = ['car', 'bus', 'truck', 'motorcycle', 'bicycle'];
 
 export const totalVehicles = (summary) =>
     VEHICLE_KEYS.reduce((total, key) => total + (Number(summary?.[key]) || 0), 0);
@@ -29,9 +29,22 @@ export function applyVerdict(summary, verdict) {
         ...rest,
         emergency: confirmed,
         accident_type: confirmed ? verdict.type : null,
+        ...(confirmed && verdict.severity && { severity: verdict.severity }),
         ...(confirmed && { ACCIDENT: 1 }),
         verification: verdict,
     };
+}
+
+/**
+ * What to keep when a live run is saved over an earlier analysis. The new vehicle
+ * counts replace the old ones; other measurements stay. The busiest-frame figure
+ * from the upload wins, because that pass covered the whole video.
+ */
+export function mergeSummary(stored, sent) {
+    const earlier = stored && typeof stored === 'object' && !Array.isArray(stored) ? { ...stored } : {};
+    if (VEHICLE_KEYS.some((key) => key in sent)) VEHICLE_KEYS.forEach((key) => delete earlier[key]);
+    const peak = earlier.max_vehicles ?? sent.max_vehicles;
+    return { ...earlier, ...sent, ...(peak != null && { max_vehicles: peak }) };
 }
 
 /** A verdict worth keeping; anything else is asked again. */

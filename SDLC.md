@@ -1,158 +1,67 @@
-# Smart Way Traffic - Software Design & Lifecycle Document (SDLC)
+# SmartWay Traffic: design document
 
-## 1. Project Overview
-**Smart Way Traffic** is an intelligent traffic management system designed to analyze traffic flow, detect congestion, and identify emergency situations using AI-powered video analysis. The system provides real-time visualization and detailed reporting to optimize urban traffic control.
+A research and demonstration prototype. It analyzes recorded road footage and simulates
+signal control. It is not connected to cameras or signals on any real road.
 
----
+## 1. Parts
 
-## 2. Technology Stack
+| Part | Technology | Job |
+|---|---|---|
+| Frontend | React, Vite, Tailwind, Three.js, Recharts | Screens and the 3D signal simulator |
+| Backend | Node.js, Express | Accounts, uploads, AI verdict, reports, alerts |
+| AI engine | Python, FastAPI, YOLOv8 nano, OpenCV | Detects and tracks vehicles, picks frames for review |
+| Data | Supabase (Auth, PostgreSQL, private storage) | Records, videos, snapshots |
+| Vision model | Google Gemini 2.5 Flash | Decides whether a clip shows an accident; writes reports |
 
-### A. Frontend (User Interface)
-*   **Framework**: [React](https://react.dev/) (v18+) with [Vite](https://vitejs.dev/) for fast build tooling.
-*   **Styling**: [Tailwind CSS](https://tailwindcss.com/) for utility-first responsive design.
-*   **State Management**: React Hooks (`useState`, `useEffect`, `useRef`) for local state and stream handling.
-*   **Icons**: `react-icons` (Feather Icons).
-*   **Communication**: Fetch API for REST endpoints, `EventSource` for Real-time SSE (Server-Sent Events).
-
-### B. Backend (API & Orchestration)
-*   **Runtime**: [Node.js](https://nodejs.org/) with [Express](https://expressjs.com/).
-*   **Database**: [Supabase](https://supabase.com/) (PostgreSQL) for relational data storage `uuid`, `jsonb` support.
-*   **Authentication**: Supabase Auth (Google OAuth / Email).
-*   **AI Integration**: `openai` npm package configured for **OpenRouter** (GPT-4o) for high-level scene analysis.
-*   **File Handling**: `multer` for video upload management.
-
-### C. AI Engine (Computer Vision Core & SUMO)
-*   **Language**: [Python](https://www.python.org/) (3.11+).
-*   **Framework**: [FastAPI](https://fastapi.tiangolo.com/) for high-performance async API.
-*   **Vision Model**: [Ultralytics YOLOv8](https://docs.ultralytics.com/) (Nano model) for object detection.
-*   **Tracking**: YOLOv8 `model.track` for persistent object tracking (ID assignment).
-*   **Image Processing**: [OpenCV](https://opencv.org/) (`cv2` headless) for frame manipulation and drawing.
-*   **Concurrency**: `asyncio` and `sse_starlette` for streaming analysis data to frontend.
-*   **Simulation Engine**: Custom headless XML integration to import `net.xml` and `rou.xml` city planning datasets without requiring the Eclipse SUMO GUI or native system dependencies.
-*   **Simulation Algorithms**: Automatically extrapolates Cartesian boundaries for intersection modeling, integrates Webster's Formula calculation frameworks for standard signal transitions, and evaluates proximity thresholds for Emergency vehicle overrides.
-
----
-
-## 3. System Architecture
+## 2. Architecture
 
 ```mermaid
 graph TD
-    User[User / Admin] -->|Interacts| FE[React Frontend]
-    
-    subgraph "Application Layer"
-        FE -->|REST API (Upload/Save)| BE[Node.js Backend]
-        FE -->|SSE Stream (Visualize)| AI[Python AI Engine]
-    end
-    
-    subgraph "Data Layer"
-        BE -->|Read/Write| DB[(Supabase PostgreSQL)]
-        BE -->|Uploads| FS[Local File System / Storage]
-    end
-    
-    subgraph "Intelligence Layer"
-        AI -->|Load Model| YOLO[YOLOv8 Model]
-        BE -->|Analyze Snapshot| GPT[OpenRouter / GPT-4o]
-    end
-
-    AI -.->|Snapshot| FS
-    BE -.->|Read Snapshot| FS
+    User --> FE[React frontend]
+    FE -->|REST| BE[Express backend]
+    FE -->|live stream, pause| AI[FastAPI AI engine]
+    FE -->|read own records| DB[(Supabase)]
+    BE --> DB
+    BE -->|analyze video| AI
+    BE -->|frames, report| GEM[Gemini]
+    BE -->|alerts| OUT[Email and WhatsApp]
+    AI -->|videos, snapshots| DB
 ```
 
----
+Each of the three applications is a modular monolith. See the README for the layout and rules.
 
-## 4. Functional Workflows
+## 3. Workflows
 
-### 4.1. Video Upload & Processing
-1.  User selects a traffic video file on the **Dashboard/Simulation Page**.
-2.  Frontend uploads file to Backend `POST /api/videos`.
-3.  Backend saves file to `uploads/` and creates a record in `videos` table in Supabase.
-4.  Video becomes available in the selection dropdown.
+### Upload
+1. The backend stores the video privately and records it with status `processing`.
+2. The AI engine reads every 10th frame, tracks road vehicles and picks frames for review.
+3. Gemini judges those frames. Its verdict, not the motion rules, decides if there was an accident.
+4. The result is saved for every video, with or without an incident. No alert is sent yet.
 
-### 4.2. Simulation & Visualization (Real-Time)
-1.  User selects a video and clicks **"Visualize"**.
-2.  Frontend opens an `EventSource` connection to AI Engine: `GET /api/live-detect-sse/?file=...`.
-3.  **AI Engine**:
-    *   Reads video frame-by-frame using OpenCV.
-    *   Runs **YOLOv8 Tracking** on each frame to detect vehicles (Car, Bus, Truck, Motorcycle) and Signal Lights.
-    *   Assigns unique IDs to track total volume.
-    *   Encodes processing frame to Base64.
-    *   Streams JSON data (Frame + Counts + Status) back to Frontend.
-4.  **Frontend**:
-    *   Renders Base64 frame to `<img src>`.
-    *   Updates Live Metrics (Vehicle Count, Congestion Status).
-5.  **User Controls**:
-    *   **Pause**: Freezes the UI updates while maintaining state.
-    *   **Stop**: Ends the simulation and prepares data for saving.
+### Live detection
+1. The browser opens a signed, short-lived event stream to the AI engine and watches each frame.
+2. Pause stops processing on the server. A run paused for 5 minutes in total is ended.
+3. Saving stores the counts, writes a report and, if Gemini confirmed an accident, sends alerts once.
 
-### 4.3. Detailed Analysis & Reporting
-1.  On completion (or Stop), AI Engine captures a **Snapshot** of the busiest frame.
-2.  Frontend sends aggregated stats to Backend: `PUT /api/videos/:id/analysis`.
-3.  **Backend**:
-    *   Reads the Snapshot image.
-    *   Sends Snapshot + Stats to **OpenRouter (GPT-4o)** via visual prompt.
-    *   **Prompt**: "Analyze for accidents, infrastructure (lanes), and signal compliance."
-4.  **OpenRouter** returns a natural language report.
-5.  Backend saves the report and stats into `traffic_logs` table.
-6.  Frontend displays the "AI Analysis Popup" immediately.
+### Signal simulator
+Runs entirely in the browser with its own traffic model. Signal control methods are compared on
+identical, seeded arrivals.
 
-### 4.4. Headless SUMO Traffic Simulation
-1. **Model Extraction:** The user mounts a specialized SUMO simulation zip archive (containing standard geometric `.net.xml` and route `.rou.xml` datasets) directly into the `SumoPage` Drag & Drop module.
-2. **AI Simulation Parsing:** The `/api/sumo/analyze` module decompiles the map, isolating path coordinates, extracting edge events, mapping exact vehicle routing limits, and generating optimum default signal timings per junction (Webster's method).
-3. **Live Geometry Telemetry (React Canvas State Machine):** 
-   - A newly fabricated `<canvas>` engine locally mounts the pure mathematical map into 2D display tracks directly on the client machine.
-   - Using decoupled Physics bounds, the system manually calculates localized intersection density levels, implements vehicle tracking collision queues (stopping vehicles sequentially without overlap).
-   - An integrated 60-FPS AI Automaton constantly monitors exact vehicle bounding models to route active priority signals for Ambulance routing overrides perfectly synced with visual distance.
-4. **Historical Access:** Processed data is sent to the Node Backend where it serializes natively to the Supabase log schemas, providing full interactive replay/metrics capability for previous executions.
+## 4. Data
 
----
+| Table | Holds |
+|---|---|
+| `videos` | File, location, status, `analysis_summary` |
+| `traffic_logs` | One record per analyzed video: vehicle count, incident flag, report, snapshot |
+| `alert_messages` | What was sent, to whom, and whether it went out |
+| `app_members` | Who may use the app, and their role |
+| `usage_events` | Daily limits for admins |
 
-## 5. Database Schema
+Row level security lets each person read only their own records. Writes go through the backend.
+The schema is in `backend/migrations/`.
 
-### Table: `videos`
-*   `id` (UUID): Primary Key
-*   `filename` (Text): Original name
-*   `filepath` (Text): Storage path
-*   `status` (Text): processing / processed
-*   `analysis_summary` (JSONB): Basic counts
+## 5. Limits
 
-### Table: `traffic_logs`
-*   `id` (UUID): Primary Key
-*   `video_id` (UUID): FK to videos
-*   `vehicle_count` (Int): Total traffic volume
-*   `detailed_analysis` (JSONB): Contains full `ai_report` text, congestion level, and breakdown.
-*   `emergency_detected` (Boolean): True if Ambulance/Firetruck/Accident found.
-*   `created_at` (Timestamp): Log time.
-
-### Table: `sumo_sessions`
-*   `id` (UUID): Primary Key
-*   `session_id` (UUID): Process identifier
-*   `network_name` (Text): Name of parsed XML map
-*   `junction_count` (Int): Total analyzed intersections detected
-*   `total_vehicles` (Int): Total vehicle paths simulated
-*   `emergency_detected` (Boolean): Extracted existence of high-priority emergency logic hooks
-*   `vehicle_summary` (JSONB): Raw mix counts parsed array (`car`, `bus`, `truck`, `motorcycle`, `ambulance`)
-*   `junction_data` (JSONB): Contains exact dictionary layouts for Webster's green thresholds and density metrics per axis
-*   `created_at` (Timestamp): Record time
-
----
-
-## 6. Directory Structure
-
-```text
-smartway-traffic/
-├── ai_engine/           # Python Service
-│   ├── detector.py      # YOLO Logic & Tracking
-│   ├── sumo_parser.py   # Headless XML Layout Parsing & Geometric Formulation
-│   ├── main.py          # FastAPI Routes
-│   └── requirements.txt
-├── backend/             # Node.js Service
-│   ├── index.js         # Express Server & Postgres Endpoint Bindings
-│   ├── schema.sql       # Database definitions
-│   └── uploads/         # Storage layer
-└── smarttraffic-frontend/ # React App
-    ├── src/
-    │   ├── pages/       # Dashboard, Simulation, Profile, Create Event, SumoPage
-    │   ├── components/  # Reusable UI, StreamView, MediaView, SumoVisualizer
-    │   └── App.jsx      # Route map
-    └── vite.config.js
-```
+* Recorded footage only. A short clip says little about hourly traffic.
+* Accident detection has been checked on a handful of clips, too few to state an accuracy.
+* Severity is an AI estimate from a few frames.

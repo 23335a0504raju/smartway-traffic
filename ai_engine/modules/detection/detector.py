@@ -7,6 +7,10 @@ import torch
 # More threads cost memory and do not help on a fraction of a CPU.
 torch.set_num_threads(int(os.environ.get("TORCH_THREADS", "1")))
 
+# A tracked vehicle is counted once it has been in view for more than this many
+# video frames. The live view and the upload analysis both use it.
+MIN_VISIBLE_FRAMES = 20
+
 # the weights stay in the ai_engine folder
 MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "yolov8n.pt")
 
@@ -17,8 +21,9 @@ class VehicleDetector:
         # Load the YOLOv8 model
         self.model = YOLO(model_path)
         
-        # Classes: 0: person, 1: bicycle, 2: car ... 9: traffic light
-        self.target_classes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        # Road vehicles only: bicycle, car, motorcycle, bus, truck. People, traffic
+        # lights and other objects are never counted.
+        self.target_classes = [1, 2, 3, 5, 7]
         
         # 🔹 CHANGE 1 — ADD MODE FLAG (VERY IMPORTANT)
         self.DETECTION_MODE = "ADVANCED"  # Options: "SIMPLE", "ADVANCED"
@@ -44,7 +49,7 @@ class VehicleDetector:
         
         # Constants
         self.FRAME_SKIP = 10
-        self.min_track_hits = 15  # sightings before a tracked vehicle is counted
+        self.min_track_hits = MIN_VISIBLE_FRAMES  # sightings before a vehicle is counted
         self.ACCIDENT_PRIORITY = {"FIRE": 4, "ROLLOVER": 3, "DAMAGED": 2, "COLLISION": 1}
 
         
@@ -77,7 +82,7 @@ class VehicleDetector:
         one for every analysis made memory grow past the server's limit."""
         self.reset()
         self.frame_counter = 0
-        self.min_track_hits = 15
+        self.min_track_hits = MIN_VISIBLE_FRAMES
         for tracker in getattr(self.model.predictor, "trackers", []):
             tracker.reset()
 

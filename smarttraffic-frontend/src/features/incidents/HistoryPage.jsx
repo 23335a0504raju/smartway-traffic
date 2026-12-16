@@ -24,11 +24,11 @@ const HistoryPage = () => {
   const { visible, pager } = usePagination(filtered, 10);
 
   return (
-    <Page title="Reports" description="Every saved analysis, with its AI report and snapshot."
+    <Page title="Reports" description="Every analysis, with its snapshot and, once saved, its AI report."
       actions={<Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'incident', label: 'Incidents' }, { value: 'normal', label: 'Normal' }]} />}>
       {error ? <Card><ErrorState message={error} onRetry={load} /></Card>
         : !logs ? <Card><Loading label="Loading reports..." /></Card>
-          : !filtered.length ? <Card><EmptyState title="No reports here">Save a live detection run to create one.</EmptyState></Card>
+          : !filtered.length ? <Card><EmptyState title="No reports here">Upload footage to create one.</EmptyState></Card>
             : (
               <>
                 <Card className="divide-y divide-line">

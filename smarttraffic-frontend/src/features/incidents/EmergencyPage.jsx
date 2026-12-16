@@ -46,7 +46,7 @@ const EmergencyPage = () => {
                   ))}
                 </Panel>
                 <Panel title={incidentLabel(selected.analysis_data)} description={`${location} · ${formatDateTime(selected.created_at)}`}
-                  action={selected.analysis_data?.severity && <Badge tone="danger">{selected.analysis_data.severity}</Badge>}>
+                  action={selected.analysis_data?.severity && <Badge tone="danger">{selected.analysis_data.severity} severity</Badge>}>
                   <div className="space-y-4">
                     {selected.snapshot_url
                       ? <SnapshotImage path={selected.snapshot_url} alt="Incident snapshot" className="max-h-[420px] w-full rounded-lg bg-surface-2 object-contain" />

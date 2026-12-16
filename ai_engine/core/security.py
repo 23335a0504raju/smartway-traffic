@@ -15,7 +15,9 @@ ALLOWED_ORIGINS = [
 ]
 
 STREAM_PATH = "/api/live-detect-sse/"
-PUBLIC_PATHS = {"/", STREAM_PATH}  # the stream route verifies its own ticket
+CONTROL_PATH = "/api/live-detect-control/"
+# the stream route verifies its own ticket; the control route needs the run's random id
+PUBLIC_PATHS = {"/", STREAM_PATH, CONTROL_PATH}
 
 
 def has_internal_secret(value):

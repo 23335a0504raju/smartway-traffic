@@ -3,6 +3,28 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import fs from 'fs';
 import { withRetry } from '../../shared/retry.js';
 
+/** Without a picture, the model is told so and is not asked about anything visual. */
+export function reportPrompt(summary, hasImage) {
+    const picture = hasImage
+        ? 'A snapshot from the video is attached.'
+        : 'No picture is attached. Do not describe the scene, the road, the weather or anything else that could only be known by looking.';
+    const sections = hasImage
+        ? 'infrastructure, what is visible, accident assessment and recommendations'
+        : 'summary of the measurements, accident assessment and recommendations';
+    return `
+You write reports for a traffic monitoring system.
+Data from the video: ${JSON.stringify(summary)}
+The "verification" field is the final decision on whether there was an accident:
+confirmed, clear, or unavailable (nobody could check, so claim neither). Do not contradict it.
+${picture}
+
+Reply with JSON with exactly two keys:
+"html_report": an HTML report using <h3>, <ul>, <li>, <strong>, with sections for
+  ${sections}.
+"sms_summary": plain text, at most 160 characters.
+`;
+}
+
 export function makeReportWriter(env) {
     const genAI = new GoogleGenerativeAI(env.GEMINI_API_KEY);
     const model = genAI.getGenerativeModel({
@@ -24,22 +46,12 @@ export function makeReportWriter(env) {
         // --- Google Gemini Integration ---
         if (env.GEMINI_API_KEY) {
             try {
-                const promptText = `
-You write reports for a traffic monitoring system.
-Data from the video: ${JSON.stringify(analysis_summary)}
-The "verification" field is the final decision on whether there was an accident:
-confirmed, clear, or unavailable (nobody could check, so claim neither). Do not contradict it.
-${snapshot_path ? 'A snapshot from the video is attached.' : ''}
-
-Reply with JSON with exactly two keys:
-"html_report": an HTML report using <h3>, <ul>, <li>, <strong>, with sections for
-  infrastructure, what is visible, accident assessment and recommendations.
-"sms_summary": plain text, at most 160 characters.
-`;
+                const hasImage = Boolean(snapshot_path) && fs.existsSync(snapshot_path);
+                const promptText = reportPrompt(analysis_summary, hasImage);
 
                 let promptParts = [promptText];
 
-                if (snapshot_path && fs.existsSync(snapshot_path)) {
+                if (hasImage) {
                     // Vision Request
                     const imageBuffer = fs.readFileSync(snapshot_path);
                     const imagePart = {

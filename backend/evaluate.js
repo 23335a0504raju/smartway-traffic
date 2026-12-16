@@ -21,7 +21,7 @@ for (const line of fs.readFileSync(labels, 'utf8').split(/\r?\n/)) {
     if (verdict.status === 'unavailable') count.review++;
     else if (verdict.status === 'confirmed') count[accident ? 'found' : 'falseAlarm']++;
     else count[accident ? 'missed' : 'quiet']++;
-    console.log(name.slice(0, 12).padEnd(12), label.padEnd(8), verdict.status.padEnd(11), verdict.type || '', `(${frames.length} frames) ${verdict.reason}`);
+    console.log(name.slice(0, 12).padEnd(12), label.padEnd(8), verdict.status.padEnd(11), verdict.type || '', verdict.severity || '', `(${frames.length} frames) ${verdict.reason}`);
 }
 
 const percent = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : 'n/a');

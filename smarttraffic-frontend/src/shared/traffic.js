@@ -1,4 +1,4 @@
-const VEHICLE_KEYS = ['car', 'bus', 'truck', 'motorcycle', 'bicycle', 'train', 'airplane', 'boat'];
+const VEHICLE_KEYS = ['car', 'bus', 'truck', 'motorcycle', 'bicycle'];
 
 /** Older uploads stored the summary as [counts, max, emergency, path]; newer ones as an object. */
 export function normalizeSummary(summary) {

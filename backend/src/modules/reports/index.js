@@ -1,1 +1,1 @@
-export { makeReportWriter } from './report.js';
+export { makeReportWriter, reportPrompt } from './report.js';

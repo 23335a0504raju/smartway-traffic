@@ -50,11 +50,11 @@ const AnalyticsPage = () => {
   const incidents = rows.filter((l) => l.emergency_detected).length;
 
   return (
-    <Page title="Analytics" description="Calculated from your saved analyses."
+    <Page title="Analytics" description="Calculated from your analyzed footage."
       actions={<Segmented value={range.days} onChange={(d) => setRange({ days: d, since: cutoff(d) })} options={[{ value: 7, label: '7 days' }, { value: 30, label: '30 days' }, { value: 0, label: 'All time' }]} />}>
       {error ? <Card><ErrorState message={error} onRetry={load} /></Card>
         : !logs ? <Card><Loading label="Loading analytics..." /></Card>
-          : !rows.length ? <Card><EmptyState title="No data in this period">Save some analyses, or pick a longer range.</EmptyState></Card>
+          : !rows.length ? <Card><EmptyState title="No data in this period">Upload some footage, or pick a longer range.</EmptyState></Card>
             : (
               <>
                 <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">

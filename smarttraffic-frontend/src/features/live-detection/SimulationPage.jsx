@@ -29,14 +29,10 @@ const SimulationPage = () => {
     const [isSaved, setIsSaved] = useState(false);
     const [snapshotPath, setSnapshotPath] = useState(null);
     const [isPaused, setIsPaused] = useState(false);
+    const [session, setSession] = useState(null); // names the run, for pausing it
+    const [pauseExpired, setPauseExpired] = useState(false);
 
-    const isPausedRef = useRef(false);
     const latestMetricsRef = useRef({}); // capture metadata stream
-
-    // Sync ref with state
-    useEffect(() => {
-        isPausedRef.current = isPaused;
-    }, [isPaused]);
 
     useEffect(() => {
         apiFetch('/api/videos')
@@ -60,6 +56,11 @@ const SimulationPage = () => {
         setAlertStatus(null);
         setVerdict(null);
         setIsSaved(false);
+        setIsPaused(false);
+        setSession(null);
+        setPauseExpired(false);
+        setVehicleCounts({});
+        setSnapshotPath(null);
         latestMetricsRef.current = {}; // Reset metrics
 
         // Find video object to get filename
@@ -116,26 +117,23 @@ const SimulationPage = () => {
                         _emergency: data.emergency || false,
                         _accident_type: data.accident_type || null,
                         _severity: data.severity || null,
+                        _max_vehicles: data.max_vehicles,
                     });
+                    setPauseExpired(Boolean(data.pause_expired));
                     setSnapshotPath(data.snapshot_path || null);
                     setStatus('completed');
                 } else {
-                    // Kept even while paused, so Stop never loses an incident
                     latestMetricsRef.current = {
                         emergency: data.emergency,
                         accident_type: data.accident_type,
-                        severity: data.severity
+                        severity: data.severity,
+                        max_vehicles: data.max_vehicles
                     };
-
-                    if (!isPausedRef.current) {
-                        setFrameSrc("data:image/jpeg;base64," + data.frame);
-                        setVehicleCounts(data.counts || {});
-
-                        // Capture snapshot path immediately if available
-                        if (data.snapshot_path) {
-                            setSnapshotPath(data.snapshot_path);
-                        }
-                    }
+                    setSession(data.session);
+                    // a frame already on its way when Pause was pressed is still shown
+                    setFrameSrc("data:image/jpeg;base64," + data.frame);
+                    setVehicleCounts(data.counts || {});
+                    if (data.snapshot_path) setSnapshotPath(data.snapshot_path);
                 }
             } catch (e) {
                 console.error("SSE Parse Error", e);
@@ -150,8 +148,17 @@ const SimulationPage = () => {
         };
     };
 
+    // Pauses the analysis on the server, not only the picture on screen
+    const togglePause = async () => {
+        const action = isPaused ? 'resume' : 'pause';
+        const query = new URLSearchParams({ session, action });
+        const res = await fetch(`${import.meta.env.VITE_AI_ENGINE_URL}/api/live-detect-control/?${query}`, { method: 'POST' })
+            .catch(() => null);
+        if (!res?.ok) return alert(`Could not ${action} the analysis.`);
+        setIsPaused(!isPaused);
+    };
+
     const handleStop = () => {
-        isPausedRef.current = false;
         if (evtSource) {
             evtSource.close();
             setEvtSource(null);
@@ -164,6 +171,7 @@ const SimulationPage = () => {
             _emergency: latestMetricsRef.current.emergency || false,
             _accident_type: latestMetricsRef.current.accident_type || null,
             _severity: latestMetricsRef.current.severity || null,
+            _max_vehicles: latestMetricsRef.current.max_vehicles,
         });
 
         setStatus('completed');
@@ -185,6 +193,7 @@ const SimulationPage = () => {
             emergency: finalCounts?._emergency || false,
             accident_type: finalCounts?._accident_type || null,
             severity: finalCounts?._severity || null,
+            max_vehicles: finalCounts?._max_vehicles,
         };
 
         apiFetch(`/api/videos/${currentVideoId}/analysis`, {
@@ -227,7 +236,7 @@ const SimulationPage = () => {
         : { tone: 'bg-surface-2 text-fg', text: 'Nothing suspicious seen. Saving checks it with AI.' };
     if (verdict) {
         outcome = {
-            confirmed: { tone: 'bg-danger-soft text-danger', text: `Accident confirmed: ${verdict.type?.toLowerCase()}. ${verdict.reason}` },
+            confirmed: { tone: 'bg-danger-soft text-danger', text: `Accident confirmed: ${verdict.type?.toLowerCase()}${verdict.severity ? `, ${verdict.severity.toLowerCase()} severity` : ''}. ${verdict.reason}` },
             clear: { tone: 'bg-success-soft text-success', text: `No accident. ${verdict.reason}` },
             unavailable: { tone: 'bg-warning-soft text-warning', text: 'Needs review: the AI check was not available. No alert was sent.' },
         }[verdict.status];
@@ -252,7 +261,7 @@ const SimulationPage = () => {
                             </select>
                             {running ? (
                                 <div className="grid grid-cols-2 gap-2">
-                                    <Button variant="secondary" icon={isPaused ? <FiPlay /> : <FiPause />} onClick={() => setIsPaused(!isPaused)}>{isPaused ? 'Resume' : 'Pause'}</Button>
+                                    <Button variant="secondary" icon={isPaused ? <FiPlay /> : <FiPause />} disabled={!session} onClick={togglePause}>{isPaused ? 'Resume' : 'Pause'}</Button>
                                     <Button variant="danger" icon={<FiSquare />} onClick={handleStop}>Stop</Button>
                                 </div>
                             ) : (
@@ -277,6 +286,7 @@ const SimulationPage = () => {
                         <Button variant="secondary" onClick={() => setStatus('idle')}>Close</Button>
                         {!isSaved && <Button icon={<FiSave />} loading={saving} onClick={handleSaveResults}>{saving ? 'Generating report...' : 'Save and generate report'}</Button>}
                     </>}>
+                    {pauseExpired && <p className="text-sm text-muted">Paused for too long, so detection stopped here.</p>}
                     <div role="status" className={`rounded-lg p-4 text-sm font-semibold ${outcome.tone}`}>{outcome.text}</div>
                     <div className="flex flex-wrap gap-2">
                         {toPairs(finalCounts).map(([type, n]) => <Badge key={type}><span className="capitalize">{type}</span><b className="text-fg">{n}</b></Badge>)}

@@ -1,6 +1,6 @@
 // Checking a video again, and saving the results of a live detection run.
 import express from 'express';
-import { applyVerdict, isDecided, maySeeSnapshot, needsAlert, saveTrafficLog, trafficLogRow } from '../incidents/index.js';
+import { applyVerdict, isDecided, maySeeSnapshot, mergeSummary, needsAlert, saveTrafficLog, trafficLogRow } from '../incidents/index.js';
 import { expensiveLimit, snapshotName } from '../../shared/security.js';
 
 export function resultsRouter({ supabase, storage, signedIn, dailyLimit, judgeVideo, writeReport, sendAlert }) {
@@ -16,10 +16,8 @@ export function resultsRouter({ supabase, storage, signedIn, dailyLimit, judgeVi
             const { error } = await supabase
                 .from('videos').update({ status: 'processed', analysis_summary: summary }).eq('id', video.id);
             if (error) throw error;
-            if (needsAlert(summary)) {
-                const row = trafficLogRow(video.id, summary, { snapshotPath: snapshot && `uploads/${snapshot}` });
-                await saveTrafficLog(supabase, { ...row, owner_email: req.user.email });
-            }
+            const row = trafficLogRow(video.id, summary, { snapshotPath: snapshot && `uploads/${snapshot}` });
+            await saveTrafficLog(supabase, { ...row, owner_email: req.user.email });
             res.json({ verification: summary.verification });
         } catch (err) {
             console.error('Verify Error:', err.response?.data?.detail || err.message);
@@ -65,7 +63,7 @@ export function resultsRouter({ supabase, storage, signedIn, dailyLimit, judgeVi
                         return { status: 'unavailable', reason: 'The video could not be checked.' };
                     });
             }
-            analysis_summary = applyVerdict(analysis_summary, verdict);
+            analysis_summary = applyVerdict(mergeSummary(owned[0].analysis_summary, analysis_summary), verdict);
             if (verdict.snapshot) {
                 snapshot_path = `uploads/${verdict.snapshot}`;
                 await storage.localSnapshot(verdict.snapshot);

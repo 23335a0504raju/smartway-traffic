@@ -1,1 +1,1 @@
-export { makeAlerter } from './send.js';
+export { makeAlerter, whatsappRoute } from './send.js';

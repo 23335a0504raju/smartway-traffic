@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { applyVerdict, needsAlert, saveTrafficLog, trafficLogRow } from '../incidents/index.js';
+import { applyVerdict, saveTrafficLog, trafficLogRow } from '../incidents/index.js';
 import { snapshotName } from '../../shared/security.js';
 import { processVideo } from './engine.js';
 
@@ -32,7 +32,8 @@ export function makeAnalysis({ supabase, storage, verifyAccident }) {
             const { data: updated, error } = await finish({ status: 'processed', analysis_summary: summary });
             if (error) throw error;
 
-            if (updated.length && needsAlert(summary)) {
+            // every analysed video is recorded, so calm footage shows in the analytics too
+            if (updated.length) {
                 const row = trafficLogRow(videoId, summary, { snapshotPath: name && `uploads/${name}` });
                 await saveTrafficLog(supabase, { ...row, owner_email: owner });
             }

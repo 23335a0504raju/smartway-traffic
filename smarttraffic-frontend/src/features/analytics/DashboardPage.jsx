@@ -75,7 +75,7 @@ const DashboardPage = () => {
   const tick = { fontSize: 11, fill: 'var(--muted)' };
 
   return (
-    <Page title="Dashboard" description={`Based on the last ${logs.length} saved analyses.`}>
+    <Page title="Dashboard" description={`Based on the last ${logs.length} analyses.`}>
       {selected && <VideoDetails video={selected} onClose={close} />}
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Stat label="Vehicles detected" value={vehicles.toLocaleString()} />
@@ -84,7 +84,7 @@ const DashboardPage = () => {
         <Stat label="Videos" value={videos.length} />
       </div>
       <div className="mt-3 grid gap-3 xl:grid-cols-3">
-        <Panel className="xl:col-span-2" title="Traffic volume" description="Vehicles per saved analysis">
+        <Panel className="xl:col-span-2" title="Traffic volume" description="Vehicles per analysis">
           {chart.length ? (
             <ResponsiveContainer width="100%" height={260}>
               <AreaChart data={chart} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
@@ -95,7 +95,7 @@ const DashboardPage = () => {
                 <Area type="linear" dataKey="vehicles" name="Vehicles" stroke="var(--data)" strokeWidth={2} fill="var(--data)" fillOpacity={0.1} />
               </AreaChart>
             </ResponsiveContainer>
-          ) : <EmptyState title="No data yet">Saved analyses will appear here.</EmptyState>}
+          ) : <EmptyState title="No data yet">Analyzed footage will appear here.</EmptyState>}
         </Panel>
         <Panel title="Recent incidents" bodyClassName="divide-y divide-line" action={viewAll('/emergency')}>
           {incidents.length ? incidents.slice(0, 5).map((l) => (

@@ -59,7 +59,11 @@ const fake = http.createServer((req, res) => {
             const email = req.headers.authorization.replace('Bearer ', '');
             return send(200, { id: email, email, email_confirmed_at: '2026-01-01' });
         }
-        if (url.pathname.startsWith('/storage/')) return send(req.method === 'DELETE' ? 200 : 404, []);
+        if (url.pathname.startsWith('/storage/')) return send(req.method === 'GET' ? 404 : 200, { Key: 'k' });
+        // stands in for the AI engine
+        if (url.pathname === '/api/process_video/') {
+            return send(200, { status: 'success', summary: { car: 2, person: 3, max_vehicles: 2, emergency: false, snapshot: null, frames: [] } });
+        }
 
         const name = url.pathname.replace('/rest/v1/', '');
         const table = db[name];
@@ -102,7 +106,7 @@ before(async () => {
     // started in an empty folder so the real .env is never read
     server = spawn(process.execPath, [fileURLToPath(new URL('../index.js', import.meta.url))], {
         cwd: work,
-        env: { ...process.env, PORT: port, GEMINI_API_KEY: '', EMAIL_USER: '', EMAIL_PASS: '', TWILIO_SID: '', TWILIO_AUTH_TOKEN: '' },
+        env: { ...process.env, PORT: port, AI_ENGINE_URL: fakeUrl, GEMINI_API_KEY: '', EMAIL_USER: '', EMAIL_PASS: '', TWILIO_SID: '', TWILIO_AUTH_TOKEN: '' },
         stdio: 'ignore',
     });
     base = `http://127.0.0.1:${port}`;
@@ -219,4 +223,20 @@ test('a new person waits, is approved through the signed link, then gets in', { 
     assert.equal((await decide()).status, 200);
     assert.equal((await visit()).code, 200);
     assert.equal((await decide({ decision: 'reject' })).status, 409, 'the link cannot change an answer');
+});
+
+test('a calm upload is recorded for the dashboard, and saving it keeps one record', async () => {
+    const form = new FormData();
+    form.append('video', new Blob(['v']), 'calm.mp4');
+    const res = await fetch(`${base}/api/videos`, { method: 'POST', headers: { Authorization: `Bearer ${OWNER}` }, body: form });
+    assert.equal(res.status, 202);
+    const { video } = await res.json();
+    const logs = () => db.traffic_logs.filter((l) => l.video_id === video.id);
+    for (let i = 0; i < 100 && !logs().length; i++) await sleep(50);
+    assert.deepEqual(logs().map((l) => [l.owner_email, l.vehicle_count, l.emergency_detected]), [[OWNER, 2, false]]);
+
+    await call(OWNER, 'PUT', `/api/videos/${video.id}/analysis`, { analysis_summary: { car: 5 } });
+    assert.equal(logs().length, 1);
+    assert.equal(logs()[0].vehicle_count, 5);
+    assert.equal(db.videos.find((v) => v.id === video.id).analysis_summary.max_vehicles, 2);
 });

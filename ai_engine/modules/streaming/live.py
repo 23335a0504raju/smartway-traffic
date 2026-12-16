@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 import tempfile
+from typing import Literal
 
 import cv2
 from fastapi import APIRouter, HTTPException
@@ -11,6 +12,11 @@ from sse_starlette.sse import EventSourceResponse
 from core import security, storage
 from modules.analysis import Incident
 from modules.media import UnreadableMedia, open_media, save_snapshot
+
+from .playback import Playback
+
+# runs in progress, so that one can be paused
+playbacks = {}
 
 
 def stream_error(message):
@@ -26,6 +32,8 @@ async def generate_frames(filename, shared_detector, lock):
         return
 
     frames = None
+    playback = Playback()
+    playbacks[playback.id] = playback
     work = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     try:
         video_path = await asyncio.to_thread(storage.fetch_video, filename, work.name)
@@ -40,10 +48,16 @@ async def generate_frames(filename, shared_detector, lock):
         is_image, frames = open_media(video_path)
         incident = Incident()
         snapshot = None
+        max_vehicles = 0
+        pause_expired = False
 
         for frame in frames:
+            if not await playback.proceed():
+                pause_expired = True
+                break
             res = await asyncio.to_thread(detector.detect, frame, is_image)
             incident.update(res)
+            max_vehicles = max(max_vehicles, res["count"])
             if snapshot is None and (res["accident"] or is_image):
                 name = save_snapshot(video_path, frame)
                 snapshot = await asyncio.to_thread(storage.publish_snapshot, work.name, name)
@@ -54,6 +68,8 @@ async def generate_frames(filename, shared_detector, lock):
                 "counts": incident.counts(detector.total_counts),
                 **incident.fields(),
                 "snapshot_path": snapshot,
+                "max_vehicles": max_vehicles,
+                "session": playback.id,
                 "completed": False,
             })}
             await asyncio.sleep(0.02)
@@ -63,6 +79,8 @@ async def generate_frames(filename, shared_detector, lock):
             "counts": incident.counts(detector.total_counts),
             **incident.fields(),
             "snapshot_path": snapshot,
+            "max_vehicles": max_vehicles,
+            "pause_expired": pause_expired,
         })}
     except UnreadableMedia as e:
         yield stream_error(str(e))
@@ -70,6 +88,7 @@ async def generate_frames(filename, shared_detector, lock):
         if hasattr(frames, "close"):
             frames.close()  # releases the video if the viewer left early
         work.cleanup()
+        playbacks.pop(playback.id, None)
         lock.release()
 
 
@@ -82,5 +101,14 @@ def streaming_router(detector, lock):
             raise HTTPException(403, "Invalid or expired stream link")
 
         return EventSourceResponse(generate_frames(file, detector, lock))
+
+    # Public like the stream itself: knowing the run's random id is the permission.
+    @router.post(security.CONTROL_PATH)
+    async def control(session: str, action: Literal["pause", "resume"]):
+        playback = playbacks.get(session)
+        if playback is None:
+            raise HTTPException(404, "That run has finished")
+        getattr(playback, action)()
+        return {"paused": action == "pause"}
 
     return router

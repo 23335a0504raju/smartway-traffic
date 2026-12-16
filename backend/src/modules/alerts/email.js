@@ -1,13 +1,13 @@
 import { escapeHtml } from '../../shared/security.js';
 
-export function accidentEmail({ smsSummary, locationStr, mapLink, snapshot_path }) {
+export function accidentEmail({ smsSummary, locationStr, mapLink, snapshot_path, severity }) {
     const emailBodyHtml = smsSummary ? escapeHtml(smsSummary).replace(/\n/g, '<br>') : "Accident Detected";
 
     const htmlContent = `
                 <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 8px; overflow: hidden;">
                     <div style="background-color: #d32f2f; color: white; padding: 20px; text-align: center;">
-                        <h1 style="margin: 0; font-size: 24px;">🚨 CRITICAL ACCIDENT ALERT</h1>
-                        <p style="margin: 5px 0 0 0; font-size: 14px;">Immediate Attention Required</p>
+                        <h1 style="margin: 0; font-size: 24px;">🚨 ACCIDENT ALERT</h1>
+                        <p style="margin: 5px 0 0 0; font-size: 14px;">Please check this incident</p>
                     </div>
                     
                     <div style="padding: 20px;">
@@ -26,8 +26,8 @@ export function accidentEmail({ smsSummary, locationStr, mapLink, snapshot_path 
                                 <td style="padding: 10px; font-weight: bold;">${escapeHtml(locationStr)}</td>
                             </tr>
                             <tr style="border-bottom: 1px solid #eee;">
-                                <td style="padding: 10px; color: #666;">Severity:</td>
-                                <td style="padding: 10px; font-weight: bold; color: #d32f2f;">HIGH</td>
+                                <td style="padding: 10px; color: #666;">Severity (AI estimate):</td>
+                                <td style="padding: 10px; font-weight: bold; color: #d32f2f;">${severity}</td>
                             </tr>
                         </table>
 

@@ -1,13 +1,14 @@
 """Analysis of an uploaded file."""
+from modules.detection import MIN_VISIBLE_FRAMES
 from modules.media import open_media, save_snapshot
 
 from .incident import Incident
 from .review import ReviewFrames
 
-# Upload analysis looks at every 10th frame, so a vehicle is "real" after
-# fewer sightings than in the live view, which looks at every frame.
+# Upload analysis looks at every 10th frame, so it needs a tenth of the sightings
+# to cover the same time in view as the live view, which looks at every frame.
 SAMPLE_EVERY = 10
-SAMPLED_MIN_HITS = 2
+SAMPLED_MIN_HITS = MIN_VISIBLE_FRAMES // SAMPLE_EVERY
 
 def analyze_file(detector, path):
     """Full analysis of an uploaded file. Returns one flat object, the same

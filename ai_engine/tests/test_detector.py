@@ -84,6 +84,12 @@ class Videos(unittest.TestCase):
 
 
 class RealModel(unittest.TestCase):
+    def test_people_are_not_counted_as_vehicles(self):
+        detector = VehicleDetector()
+        result = detector.detect(cv2.imread(PHOTO), is_static=True)  # a bus and several people
+        self.assertEqual(set(detector.total_counts), {"bus"})
+        self.assertEqual(result["count"], 1)
+
     def test_image_reports_its_vehicles(self):
         detector = VehicleDetector()
         detector.detect(cv2.imread(PHOTO), is_static=True)
@@ -91,7 +97,7 @@ class RealModel(unittest.TestCase):
 
     def test_reused_detector_starts_clean_and_still_detects(self):
         detector, frame = VehicleDetector(), cv2.imread(PHOTO)
-        for _ in range(20):
+        for _ in range(25):
             detector.detect(frame.copy())
         self.assertEqual(detector.total_counts.get("bus"), 1)
         detector.new_media()
@@ -99,7 +105,7 @@ class RealModel(unittest.TestCase):
         detector.detect(frame.copy(), is_static=True)  # a photo after a video
         self.assertEqual(detector.total_counts.get("bus"), 1)
         detector.new_media()
-        for _ in range(20):
+        for _ in range(25):
             detector.detect(frame.copy())  # and a video after that
         self.assertEqual(detector.total_counts.get("bus"), 1)
 

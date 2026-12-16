@@ -30,7 +30,7 @@ async def require_internal_secret(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=security.ALLOWED_ORIGINS,
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
 )
 
 try:
