@@ -7,13 +7,13 @@ import { Badge, Button, Card, Page, Panel, Segmented } from '../../shared/ui';
 import { apiError, apiFetch } from '../../shared/api';
 import { useAuth } from '../auth';
 import {
-    AXIS, FIXED_PLAN, ROADS, YELLOW, activePlan, addAccident, addAmbulance, clearAccident, compare, createSim,
+    ALL_RED, AXIS, CONTROLLERS, ROADS, YELLOW, activePlan, addAccident, addAmbulance, clearAccident, compare, createSim,
     priorityAxis, setFlow, setMix, stats, websterPlan,
 } from './sim/signalSim';
+import { MAX_GREEN, MAX_WAIT, MIN_GREEN } from './controllers';
 import { MAX_FLOW, loadScenario, roadFlows, roadMixes, saveScenario } from './sim/scenario';
 
 const START_FLOWS = { north: 600, south: 500, east: 200, west: 150 };
-const planFor = (mode, flows) => (mode === 'webster' ? websterPlan(flows) : FIXED_PLAN);
 const snapshot = (sim) => ({
     ...stats(sim), time: sim.time, signal: { ...sim.signal }, priority: priorityAxis(sim),
     plan: activePlan(sim), accident: sim.accident && { ...sim.accident },
@@ -21,7 +21,7 @@ const snapshot = (sim) => ({
 
 /** A new simulation of the scenario: road traffic, vehicle mix and any closed road. */
 const buildSim = (mode, flows, scenario) => {
-    const sim = createSim({ flows, plan: planFor(mode, flows), adapt: mode === 'webster', mixes: roadMixes(scenario.roads) });
+    const sim = createSim({ flows, controller: mode, mixes: roadMixes(scenario.roads) });
     if (scenario.blocked) addAccident(sim, scenario.blocked.road, Infinity);
     return sim;
 };
@@ -72,7 +72,6 @@ const SignalSimPage = () => {
         setFlows(next);
         setFlow(simRef.current, road, value);
         setMix(simRef.current, road, null);
-        simRef.current.plan = planFor(mode, next);
         // a value set by hand is no longer what the video measured
         if (scenario.roads[road]) {
             const roads = { ...scenario.roads };
@@ -111,13 +110,16 @@ const SignalSimPage = () => {
 
     const { signal, plan, accident } = now;
     const roadName = accident && accident.road[0].toUpperCase() + accident.road.slice(1);
-    const limit = signal.stage === 'green' ? plan[signal.axis] : signal.stage === 'yellow' ? YELLOW : 2;
-    const left = Math.max(0, Math.ceil(limit - signal.elapsed));
+    // a queue-based green has no set length, so show how long it has lasted
+    const limit = signal.stage === 'green' ? plan?.[signal.axis] : signal.stage === 'yellow' ? YELLOW : ALL_RED;
+    const clock = limit === undefined ? `${Math.floor(signal.elapsed)}s so far` : `${Math.max(0, Math.ceil(limit - signal.elapsed))}s`;
     const tone = { green: 'success', yellow: 'warning', allred: 'danger' }[signal.stage];
-    const saving = results.fixed.wait - results.webster.wait;
+    const [best, ...others] = Object.keys(results).sort((a, b) => results[a].wait - results[b].wait);
+    const lead = results[others[0]].wait - results[best].wait;
+    const gain = Math.round((100 * (results.fixed.wait - results[best].wait)) / results.fixed.wait);
 
     return (
-        <Page title="Signal simulator" description="A four-way junction in 3D. Change the traffic and compare fixed timing with Webster's method.">
+        <Page title="Signal simulator" description="A four-way junction in 3D. Change the traffic and compare three ways of controlling the signals.">
             <div className="grid items-start gap-3 xl:grid-cols-[1fr_340px]">
                 <div className="min-w-0 space-y-3">
                     <Card className="overflow-hidden">
@@ -125,9 +127,9 @@ const SignalSimPage = () => {
                             <div role="alert" className="flex flex-wrap items-center gap-3 border-b border-line bg-danger-soft px-4 py-2 text-sm text-danger">
                                 <span className="font-semibold">Accident on the {roadName} road</span>
                                 <span>
-                                    {mode === 'webster'
-                                        ? `Lane closed. Signals re-timed to N-S ${plan.NS}s, E-W ${plan.EW}s.`
-                                        : 'Lane closed. Fixed timing does not react.'}
+                                    {mode === 'webster' && `Lane closed. Signals re-timed to N-S ${plan.NS}s, E-W ${plan.EW}s.`}
+                                    {mode === 'fixed' && 'Lane closed. Fixed timing does not react.'}
+                                    {mode === 'queue' && 'Lane closed. Its vehicles no longer count as demand.'}
                                     {Number.isFinite(accident.until) ? ` Clears in ${Math.max(0, Math.ceil(accident.until - now.time))}s.` : ` Closed until you clear it (from ${scenario.blocked?.name}).`}
                                 </span>
                                 <Button variant="secondary" size="sm" className="ml-auto" onClick={clearRoad}>Road is clear</Button>
@@ -144,27 +146,27 @@ const SignalSimPage = () => {
                                 {now.priority && <Badge tone="danger">Ambulance priority</Badge>}
                                 <Badge tone={tone}>
                                     {signal.stage === 'allred' ? 'All red' : `${signal.axis === 'NS' ? 'North-South' : 'East-West'} ${signal.stage}`}
-                                    {!now.priority && ` ${left}s`}
+                                    {!now.priority && ` ${clock}`}
                                 </Badge>
                             </div>
                         </div>
                     </Card>
 
-                    <Panel title="Fixed timing against Webster" description={`Simulated. Average wait per vehicle over 15 minutes, same arrivals for both${scenario.blocked ? `, ${scenario.blocked.road} road closed throughout and its stuck vehicles included` : ''}`} bodyClassName="p-0">
+                    <Panel title="The three controllers compared" description={`Simulated. Average wait per vehicle over 15 minutes, same arrivals for all${scenario.blocked ? `, ${scenario.blocked.road} road closed throughout and its stuck vehicles included` : ''}`} bodyClassName="p-0">
                         <table className="w-full text-sm">
                             <thead className="text-left text-xs text-muted">
                                 <tr className="border-b border-line">
-                                    <th className="px-5 py-2 font-medium">Plan</th>
+                                    <th className="px-5 py-2 font-medium">Controller</th>
                                     <th className="px-2 py-2 font-medium">Green N-S / E-W</th>
                                     <th className="px-2 py-2 font-medium">Passed</th>
                                     <th className="px-5 py-2 text-right font-medium">Average wait</th>
                                 </tr>
                             </thead>
                             <tbody className="tabular-nums">
-                                {[['Fixed', results.fixed], ["Webster", results.webster]].map(([name, r]) => (
-                                    <tr key={name} className="border-b border-line last:border-0">
-                                        <td className="px-5 py-2.5 font-medium">{name}</td>
-                                        <td className="px-2 py-2.5">{r.plan.NS}s / {r.plan.EW}s</td>
+                                {Object.entries(results).map(([id, r]) => (
+                                    <tr key={id} className="border-b border-line last:border-0">
+                                        <td className="px-5 py-2.5 font-medium">{CONTROLLERS[id].label}</td>
+                                        <td className="px-2 py-2.5">{r.plan ? `${r.plan.NS}s / ${r.plan.EW}s` : 'As needed'}</td>
                                         <td className="px-2 py-2.5">{r.passed}</td>
                                         <td className="px-5 py-2.5 text-right font-semibold">{r.wait.toFixed(1)}s</td>
                                     </tr>
@@ -173,9 +175,9 @@ const SignalSimPage = () => {
                         </table>
                         <p className="border-t border-line px-5 py-3 text-sm">
                             {webster.overloaded ? 'This is more traffic than the junction can carry, so queues keep growing under any timing.'
-                                : saving > 0.5 ? `Webster's timing cuts the average wait by ${saving.toFixed(1)}s (${Math.round((100 * saving) / results.fixed.wait)}%).`
-                                    : saving < -0.5 ? `Fixed timing does better here, by ${(-saving).toFixed(1)}s.`
-                                        : 'Both plans do about equally well with this traffic.'}
+                                : lead <= 0.5 ? `${CONTROLLERS[best].label} and ${CONTROLLERS[others[0]].label} do about equally well with this traffic.`
+                                    : `${CONTROLLERS[best].label} waits least in this run${best !== 'fixed' && gain > 0 ? `, ${gain}% less than fixed time` : ''}.`}
+                            {' '}One run of one traffic pattern is not proof that a controller is better.
                         </p>
                     </Panel>
                 </div>
@@ -190,9 +192,12 @@ const SignalSimPage = () => {
                     </Panel>
 
                     <Panel title="Signal timing">
-                        <Segmented value={mode} onChange={changeMode} options={[{ value: 'webster', label: "Webster's method" }, { value: 'fixed', label: 'Fixed 30s' }]} />
+                        <Segmented value={mode} onChange={changeMode} options={[{ value: 'webster', label: 'Webster' }, { value: 'queue', label: 'Queue-based' }, { value: 'fixed', label: 'Fixed 30s' }]} />
                         {mode === 'webster' && (
                             <p className="mt-3 text-xs text-muted">Cycle {webster.cycle}s. Flow ratio {webster.ratio.toFixed(2)}. Green time is split by the busiest road on each axis.</p>
+                        )}
+                        {mode === 'queue' && (
+                            <p className="mt-3 text-xs text-muted">Watches queues, arrivals and waiting times. Green lasts {MIN_GREEN} to {MAX_GREEN}s while the other side has traffic, and anyone standing {MAX_WAIT}s is served next.</p>
                         )}
                     </Panel>
 

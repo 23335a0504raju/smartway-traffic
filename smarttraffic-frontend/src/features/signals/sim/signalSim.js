@@ -1,17 +1,17 @@
 // A four-way junction, simulated. No drawing here, so it can be tested and also run
-// ahead of the screen to compare signal plans. The same inputs give the same result.
+// ahead of the screen to compare signal controllers. The same inputs give the same result.
 // Units: metres and seconds. Traffic keeps left and goes straight through.
+// Who gets the green is decided in ../controllers; safety timing is enforced here.
+import { ALL_RED, CONTROLLERS, FIXED_PLAN, YELLOW } from '../controllers/index.js';
+
+export { ALL_RED, CONTROLLERS, FIXED_PLAN, SATURATION, YELLOW, websterPlan } from '../controllers/index.js';
 
 export const ROADS = ['north', 'south', 'east', 'west'];
 export const AXIS = { north: 'NS', south: 'NS', east: 'EW', west: 'EW' };
 
 export const STOP_LINE = 90; // metres from where a vehicle enters
 export const PATH_END = 184; // where it leaves, past the junction
-export const YELLOW = 3;
-export const ALL_RED = 2;
-export const FIXED_PLAN = { NS: 30, EW: 30 };
 const STEP = 0.1;
-const MIN_GREEN = 7;
 const PRIORITY_MIN_GREEN = 5; // shortest green cut short for an ambulance
 export const ACCIDENT_SECONDS = 90; // how long a crash blocks its lane before it is cleared
 
@@ -24,10 +24,8 @@ export const VEHICLES = {
 };
 const MIX = [['car', 0.68], ['bike', 0.17], ['bus', 0.08], ['truck', 0.07]];
 
-// Measured from this model: vehicles per hour that cross one lane on a steady green.
-export const SATURATION = 1700;
-// per phase: getting a queue moving, plus the all-red gap
-const LOST_PER_PHASE = 4;
+const QUEUED_BELOW = 2; // m/s
+const RATE_WINDOW = 60; // seconds of arrivals a controller can have observed
 
 /** Small seeded random generator, so every run can be repeated. */
 function random(seed) {
@@ -40,31 +38,14 @@ function random(seed) {
     };
 }
 
-/**
- * Webster's method. `flows` are vehicles per hour on each road. The optimum cycle is
- * C = (1.5L + 5) / (1 - Y), and green time is shared by each axis's busiest road.
- */
-export function websterPlan(flows) {
-    const y = {
-        NS: Math.max(flows.north, flows.south) / SATURATION,
-        EW: Math.max(flows.east, flows.west) / SATURATION,
-    };
-    const Y = y.NS + y.EW;
-    const lost = 2 * LOST_PER_PHASE;
-    const cycle = Y >= 0.93 ? 120 : Math.min(120, Math.max(30, (1.5 * lost + 5) / (1 - Y)));
-    const share = (axis) => Math.max(MIN_GREEN, Math.round((cycle - lost) * (Y ? y[axis] / Y : 0.5)));
-    return { NS: share('NS'), EW: share('EW'), cycle: Math.round(cycle), ratio: Y, overloaded: Y >= 0.93 };
-}
-
-/** `adapt` lets the signals re-time themselves while an accident blocks a lane. */
-export function createSim({ flows, plan = FIXED_PLAN, seed = 1, priority = true, adapt = false, mixes = {} }) {
+export function createSim({ flows, controller = 'fixed', plan = FIXED_PLAN, seed = 1, priority = true, mixes = {} }) {
     const lanes = Object.fromEntries(ROADS.map((road, i) => {
-        // each road has its own generator, so arrivals do not depend on the signal plan
+        // each road has its own generator, so arrivals do not depend on the signals
         const next = random(seed * 97 + i);
-        return [road, { road, next, mix: mixes[road] || MIX, vehicles: [], waiting: [], arrival: null }];
+        return [road, { road, next, mix: mixes[road] || MIX, vehicles: [], waiting: [], arrivals: [], arrival: null }];
     }));
     const sim = {
-        time: 0, flows: { ...flows }, plan: { NS: plan.NS, EW: plan.EW }, priority, adapt, accident: null,
+        time: 0, flows: { ...flows }, controller, plan: { NS: plan.NS, EW: plan.EW }, priority, accident: null,
         signal: { axis: 'NS', stage: 'green', elapsed: 0 },
         lanes, nextId: 1, finished: 0, delayFinished: 0, ambulanceDelays: [],
     };
@@ -115,10 +96,34 @@ export function clearAccident(sim) {
     sim.accident = null;
 }
 
-/** The green times in force: re-worked without the blocked road if the signals adapt. */
+/** What a controller is allowed to know: things detectors at the junction could tell it. */
+export function observe(sim) {
+    const window = Math.max(10, Math.min(RATE_WINDOW, sim.time));
+    const roads = Object.fromEntries(ROADS.map((road) => {
+        const lane = sim.lanes[road];
+        let queue = lane.waiting.length;
+        let approaching = 0;
+        let since = lane.waiting.length ? Math.min(...lane.waiting.map((v) => v.arrived)) : sim.time;
+        for (const v of lane.vehicles) {
+            if (v.s > STOP_LINE + 1) continue;
+            if (v.stoppedAt !== undefined) since = Math.min(since, v.stoppedAt);
+            if (v.v < QUEUED_BELOW) queue++;
+            else approaching++; // moving, anywhere on the approach
+        }
+        const arrivalRate = lane.arrivals.filter((t) => t > sim.time - RATE_WINDOW).length / window;
+        return [road, { axis: AXIS[road], queue, approaching, longestWait: sim.time - since, arrivalRate }];
+    }));
+    return {
+        time: sim.time,
+        // half a step of slack, so a 30 s green is 30 s despite rounding
+        signal: { axis: sim.signal.axis, elapsed: sim.signal.elapsed + STEP / 2 },
+        flows: sim.flows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null, roads,
+    };
+}
+
+/** The green times in force, or null for a controller that has no plan. */
 export function activePlan(sim) {
-    if (!sim.adapt || !sim.accident) return sim.plan;
-    return websterPlan({ ...sim.flows, [sim.accident.road]: 0 });
+    return CONTROLLERS[sim.controller].plan({ flows: sim.flows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null });
 }
 
 /** The axis an approaching ambulance needs, if any. */
@@ -146,7 +151,7 @@ function stepSignal(sim) {
     if (s.stage === 'green') {
         const change = wanted
             ? wanted !== s.axis && done(PRIORITY_MIN_GREEN)
-            : done(activePlan(sim)[s.axis]);
+            : CONTROLLERS[sim.controller].greenDone(observe(sim));
         if (change) Object.assign(s, { stage: 'yellow', elapsed: 0 });
     } else if (s.stage === 'yellow') {
         if (done(YELLOW)) Object.assign(s, { stage: 'allred', elapsed: 0 });
@@ -166,6 +171,8 @@ function accelerate(v, distance, speed) {
 function stepLane(sim, lane) {
     if (sim.time >= lane.arrival) {
         lane.waiting.push(newVehicle(sim, pickType(lane.mix, lane.next())));
+        lane.arrivals.push(sim.time);
+        while (lane.arrivals[0] <= sim.time - RATE_WINDOW) lane.arrivals.shift();
         lane.arrival += gap(sim, lane);
     }
     const last = lane.vehicles.at(-1);
@@ -193,6 +200,7 @@ function stepLane(sim, lane) {
     for (const v of lane.vehicles) {
         v.v = Math.max(0, v.v + v.a * STEP);
         v.s += v.v * STEP;
+        if (v.stoppedAt === undefined && v.v < QUEUED_BELOW && v.s <= STOP_LINE + 1) v.stoppedAt = sim.time;
     }
     while (lane.vehicles.length && lane.vehicles[0].s >= PATH_END) {
         const v = lane.vehicles.shift();
@@ -234,14 +242,12 @@ export function stats(sim) {
     return { wait: count ? delay / count : 0, passed: sim.finished, queues };
 }
 
-/** Runs the same traffic under fixed timing and under Webster's plan. */
+/** Runs the same traffic under every controller. */
 export function compare(flows, seed = 1, seconds = 900, { mixes, blocked } = {}) {
-    const run = (plan, adapt) => {
-        const sim = createSim({ flows, plan, seed, mixes, adapt });
+    return Object.fromEntries(Object.keys(CONTROLLERS).map((controller) => {
+        const sim = createSim({ flows, controller, seed, mixes });
         if (blocked) addAccident(sim, blocked, Infinity);
         advance(sim, seconds);
-        // the plan actually in force, which differs while a road is closed
-        return { plan: activePlan(sim), ...stats(sim) };
-    };
-    return { fixed: run(FIXED_PLAN, false), webster: run(websterPlan(flows), true) };
+        return [controller, { plan: activePlan(sim), ...stats(sim) }];
+    }));
 }

@@ -55,8 +55,19 @@ Each of the three applications is a modular monolith. See the README for the lay
 The browser cannot write these numbers, and each admin has a daily limit.
 
 ### Signal simulator
-Runs entirely in the browser with its own traffic model. Signal control methods are compared on
-identical, seeded arrivals.
+Runs entirely in the browser with its own traffic model. Three controllers, one file each in
+`features/signals/controllers/`, are compared on identical, seeded arrivals. A controller only reads an
+observation of the junction and says whether the green should end; yellow (3 s), all-red (2 s) and
+ambulance priority are enforced by the model for all of them.
+
+| Controller | Rule |
+|---|---|
+| Fixed time | 30 s each way |
+| Webster | Cycle and split from the hourly demand set for each road; a closed road gets no share |
+| Queue-based | From queues, recent arrivals and waiting times. At least 7 s of green; rests while the other side is empty; changes when its own side is empty, after 60 s, when someone has stood 90 s, or when the other side's score exceeds 2.5 times its own plus 4 |
+
+The queue-based thresholds were chosen by trying a few values on seeds 101 to 130. Benchmarks use other
+seeds. It sees every vehicle on the 90 m approach perfectly, which real detectors would not.
 
 A counted direction can be loaded into one road: the hourly estimate becomes its arrival rate (capped at
 1800, what one lane takes) and the counted categories its vehicle mix (bicycles behave as motorcycles).

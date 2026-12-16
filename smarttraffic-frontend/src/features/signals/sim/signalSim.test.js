@@ -88,7 +88,7 @@ test('an accident stops its lane until it is cleared', () => {
 
 test('adapting signals take green away from the blocked road, fixed ones do not', () => {
     const flows900 = flows(800, 200, 400, 400);
-    const sim = createSim({ flows: flows900, plan: websterPlan(flows900), adapt: true });
+    const sim = createSim({ flows: flows900, controller: 'webster' });
     const usual = activePlan(sim);
     addAccident(sim, 'north');
     assert.ok(activePlan(sim).NS < usual.NS, `${activePlan(sim).NS} vs ${usual.NS}`);

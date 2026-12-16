@@ -110,7 +110,8 @@ cd smarttraffic-frontend && npm install && npm run dev # http://localhost:5173
    **Count traffic** (on a video): draw a line across the road to count what crosses it, by direction
    and vehicle type, with an hourly estimate. See `SDLC.md` for how far to trust it.
 3. **Reports, Emergencies, Alerts**: review what was found.
-4. **Signal simulator**: try signal control methods on a four-way junction. "Traffic from a video" loads
+4. **Signal simulator**: compare fixed time, Webster's method and a queue-based controller on a four-way
+   junction. "Traffic from a video" loads
    a counted direction into one road (rate, vehicle mix, data quality). A road can be closed only for a
    video whose accident was confirmed, and only when you tick the box. This is a scenario, not live control.
 
