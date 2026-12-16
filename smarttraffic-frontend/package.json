@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --test src/lib/signalSim.test.js"
+    "test": "node --test"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.1",

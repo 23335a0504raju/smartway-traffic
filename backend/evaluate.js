@@ -4,7 +4,7 @@
 import fs from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
-import { makeVerifier } from './verify.js';
+import { makeVerifier } from './src/modules/incidents/index.js';
 
 dotenv.config({ quiet: true });
 const [folder, labels] = process.argv.slice(2);

@@ -1,8 +1,8 @@
 
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import App from './App'
-import { ThemeProvider } from './context/ThemeContext'
+import App from './app/App'
+import { ThemeProvider } from './shared/ThemeContext'
 import './styles/index.css'
 
 try {

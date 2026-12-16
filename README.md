@@ -40,17 +40,41 @@ The system provides a comprehensive dashboard for city planners and traffic cont
 
 ## 📂 Project Structure
 
+Each of the three apps is a modular monolith: one deployable, split by feature.
+
 ```text
 smartway-traffic/
-├── ai_engine/           # Python Service (YOLOv8 + FastAPI)
-│   ├── detector.py      # Core Computer Vision logic & Accident State Machine
-│   └── main.py          # FastAPI Server & SSE Routes
-├── backend/             # Node.js Service (Express + Gemini + Supabase)
-│   ├── index.js         # API Endpoints & Forensic Report Generation
-│   └── schema.sql       # Database Schema
-└── smarttraffic-frontend/ # React Client
-    ├── src/pages/       # Dashboard, Simulation & Analytics Pages
-    └── src/components/  # Reusable UI Components
+├── ai_engine/                  # Python: YOLOv8 + FastAPI
+│   ├── main.py                 # Entry point, puts the routes together
+│   ├── core/                   # Access checks, storage
+│   ├── modules/                # detection, media, analysis, streaming
+│   └── tests/
+├── backend/                    # Node: Express + Gemini + Supabase
+│   ├── index.js                # Entry point
+│   ├── src/app.js              # Puts the modules together
+│   ├── src/modules/            # members, videos, incidents, reports, alerts
+│   ├── src/shared/             # Settings, security, storage, mail
+│   ├── migrations/             # Database schema
+│   └── tests/
+└── smarttraffic-frontend/      # React
+    └── src/
+        ├── app/                # Routes and layout
+        ├── features/           # auth, videos, live-detection, incidents, analytics, signals, about
+        └── shared/             # UI parts and helpers
+```
+
+### Module rules
+
+* Another module is used only through what it exports: `index.js` in the backend and frontend, the package `__init__.py` in the AI engine (`main.py` also imports the HTTP routes).
+* Shared code (`shared/`, `core/`) imports no module.
+* A test in each app fails when a rule is broken.
+
+### Tests
+
+```bash
+cd backend && node --test
+cd ai_engine && python -m unittest
+cd smarttraffic-frontend && npm test
 ```
 
 ---

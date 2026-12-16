@@ -18,8 +18,8 @@ import sys
 import tempfile
 import time
 
-import analysis
-from detector import VehicleDetector
+from modules.analysis import analyze_file
+from modules.detection import VehicleDetector
 
 
 def score(rows):
@@ -46,7 +46,7 @@ def main(folder, labels, frames_out=None):
             started = time.time()
             with contextlib.redirect_stdout(io.StringIO()):
                 detector.new_media()
-                result = analysis.analyze_file(detector, path)
+                result = analyze_file(detector, path)
         if frames_out:
             target = os.path.join(frames_out, name)
             shutil.rmtree(target, ignore_errors=True)
