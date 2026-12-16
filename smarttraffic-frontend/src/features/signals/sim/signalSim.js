@@ -126,16 +126,35 @@ export function activePlan(sim) {
     return CONTROLLERS[sim.controller].plan({ flows: sim.flows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null });
 }
 
-/** The axis an approaching ambulance needs, if any. */
+/** Every ambulance still on its way, the one that has been there longest first. */
+export function ambulances(sim) {
+    const found = [];
+    for (const lane of Object.values(sim.lanes)) {
+        for (const [vehicles, entered] of [[lane.vehicles, true], [lane.waiting, false]]) {
+            for (const v of vehicles) {
+                if (v.type !== 'ambulance') continue;
+                const state = !entered ? 'queued' : v.s < STOP_LINE ? 'approaching' : 'crossing';
+                found.push({
+                    id: v.id, road: lane.road, state,
+                    toLine: Math.max(0, STOP_LINE - v.s),
+                    for: sim.time - v.arrived,
+                    // a green light cannot help an ambulance stuck behind a crash
+                    stuck: sim.accident?.road === lane.road && v.s < STOP_LINE,
+                });
+            }
+        }
+    }
+    return found.sort((a, b) => b.for - a.for);
+}
+
+/**
+ * The axis that needs the green for an ambulance, if any. With several, the one
+ * that has been there longest goes first. Changes still pass through yellow and all-red.
+ */
 export function priorityAxis(sim) {
     if (!sim.priority) return null;
-    for (const lane of Object.values(sim.lanes)) {
-        // a green light cannot help an ambulance stuck behind a crash
-        if (sim.accident?.road === lane.road) continue;
-        const needs = [...lane.vehicles, ...lane.waiting].some((v) => v.type === 'ambulance' && v.s < STOP_LINE);
-        if (needs) return AXIS[lane.road];
-    }
-    return null;
+    const first = ambulances(sim).find((a) => !a.stuck && a.state !== 'crossing');
+    return first ? AXIS[first.road] : null;
 }
 
 export function lightFor(sim, road) {

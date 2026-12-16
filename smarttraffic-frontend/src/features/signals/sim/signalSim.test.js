@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-    ACCIDENT_SECONDS, ROADS, SATURATION, STOP_LINE, activePlan, addAccident, addAmbulance, advance, compare, createSim, lightFor, stats, websterPlan,
+    ACCIDENT_SECONDS, ROADS, SATURATION, STOP_LINE, activePlan, addAccident, addAmbulance, advance, ambulances, clearAccident, compare, createSim, lightFor, stats, websterPlan,
 } from './signalSim.js';
 
 const flows = (north, south, east, west) => ({ north, south, east, west });
@@ -103,4 +103,38 @@ test('an ambulance stuck behind the accident does not hold the signal', () => {
     addAmbulance(sim, 'north');
     advance(sim, 60);
     assert.ok(stats(sim).passed > 0);
+});
+
+test('ambulances: the longest-waiting goes first, greens never conflict, control returns', () => {
+    for (const controller of ['fixed', 'webster', 'queue']) {
+        const sim = createSim({ flows: flows(500, 500, 300, 300), controller, seed: 8 });
+        advance(sim, 20);
+        addAmbulance(sim, 'east');
+        advance(sim, 1);
+        addAmbulance(sim, 'north');
+        assert.deepEqual(ambulances(sim).map((a) => a.road), ['east', 'north']);
+        const order = [];
+        for (let i = 0; i < 1500; i++) {
+            advance(sim, 0.1);
+            const open = (roads) => roads.some((r) => lightFor(sim, r) !== 'red');
+            assert.ok(!(open(['north', 'south']) && open(['east', 'west'])));
+            for (const a of ambulances(sim)) if (a.state === 'crossing' && !order.includes(a.road)) order.push(a.road);
+        }
+        assert.deepEqual(order, ['east', 'north'], controller);
+        assert.equal(sim.ambulanceDelays.length, 2);
+        assert.equal(ambulances(sim).length, 0);
+    }
+});
+
+test('a cleared road is served again by every controller', () => {
+    for (const controller of ['fixed', 'webster', 'queue']) {
+        const sim = createSim({ flows: flows(500, 0, 300, 300), controller, seed: 9 });
+        addAccident(sim, 'north', Infinity);
+        advance(sim, 120);
+        const held = stats(sim).queues.north;
+        assert.ok(held > 5, `${controller} held ${held}`);
+        clearAccident(sim);
+        advance(sim, 120);
+        assert.ok(stats(sim).queues.north < held, controller);
+    }
 });

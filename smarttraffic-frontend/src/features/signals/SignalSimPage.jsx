@@ -7,16 +7,19 @@ import { Badge, Button, Card, Page, Panel, Segmented } from '../../shared/ui';
 import { apiError, apiFetch } from '../../shared/api';
 import { useAuth } from '../auth';
 import {
-    ALL_RED, AXIS, CONTROLLERS, ROADS, YELLOW, activePlan, addAccident, addAmbulance, clearAccident, compare, createSim,
+    ACCIDENT_SECONDS, ALL_RED, AXIS, CONTROLLERS, ROADS, YELLOW, activePlan, addAccident, addAmbulance, ambulances, clearAccident, compare, createSim,
     priorityAxis, setFlow, setMix, stats, websterPlan,
 } from './sim/signalSim';
 import { MAX_GREEN, MAX_WAIT, MIN_GREEN } from './controllers';
 import { MAX_FLOW, loadScenario, roadFlows, roadMixes, saveScenario } from './sim/scenario';
 
 const START_FLOWS = { north: 600, south: 500, east: 200, west: 150 };
+const CLOSURES = [{ value: 30, label: '30s' }, { value: ACCIDENT_SECONDS, label: `${ACCIDENT_SECONDS}s` }, { value: Infinity, label: 'Until cleared' }];
+const AMBULANCE_STATE = { queued: 'held in the queue', approaching: 'approaching', crossing: 'crossing the junction' };
 const snapshot = (sim) => ({
     ...stats(sim), time: sim.time, signal: { ...sim.signal }, priority: priorityAxis(sim),
     plan: activePlan(sim), accident: sim.accident && { ...sim.accident },
+    ambulances: ambulances(sim), ambulancesThrough: sim.ambulanceDelays,
 });
 
 /** A new simulation of the scenario: road traffic, vehicle mix and any closed road. */
@@ -33,6 +36,7 @@ const SignalSimPage = () => {
     const [flows, setFlows] = useState(() => roadFlows(START_FLOWS, scenario.roads));
     const [mode, setMode] = useState('webster');
     const [speed, setSpeed] = useState(2);
+    const [closure, setClosure] = useState(ACCIDENT_SECONDS);
     const [running, setRunning] = useState(true);
     const [first] = useState(() => buildSim('webster', flows, scenario));
     const simRef = useRef(first);
@@ -130,7 +134,7 @@ const SignalSimPage = () => {
                                     {mode === 'webster' && `Lane closed. Signals re-timed to N-S ${plan.NS}s, E-W ${plan.EW}s.`}
                                     {mode === 'fixed' && 'Lane closed. Fixed timing does not react.'}
                                     {mode === 'queue' && 'Lane closed. Its vehicles no longer count as demand.'}
-                                    {Number.isFinite(accident.until) ? ` Clears in ${Math.max(0, Math.ceil(accident.until - now.time))}s.` : ` Closed until you clear it (from ${scenario.blocked?.name}).`}
+                                    {Number.isFinite(accident.until) ? ` Clears in ${Math.max(0, Math.ceil(accident.until - now.time))}s.` : ` Closed until you clear it${scenario.blocked ? ` (from ${scenario.blocked.name})` : ''}.`}
                                 </span>
                                 <Button variant="secondary" size="sm" className="ml-auto" onClick={clearRoad}>Road is clear</Button>
                             </div>
@@ -207,7 +211,7 @@ const SignalSimPage = () => {
                                 <label key={road} className="block">
                                     <span className="flex justify-between text-xs">
                                         <span className="font-medium capitalize">{road} <span className="font-normal text-muted">({AXIS[road] === 'NS' ? 'N-S' : 'E-W'})</span></span>
-                                        <span className="tabular-nums text-muted">{flows[road]}/h, {now.queues[road]} waiting</span>
+                                        <span className="tabular-nums text-muted">{flows[road]}/h, {now.queues[road]} waiting{accident?.road === road && ', road closed'}</span>
                                     </span>
                                     <input type="range" min="0" max={MAX_FLOW} step="10" value={flows[road]} onChange={(e) => changeFlow(road, Number(e.target.value))} className="w-full accent-[var(--data)]" />
                                     {scenario.roads[road] && (
@@ -223,10 +227,13 @@ const SignalSimPage = () => {
                     <VideoSource videos={videos} error={videoError} initialVideo={params.get('video')} onApply={applyVideo} />
 
                     <Panel title="Cause an accident" description="A crash in the junction closes that road's lane">
+                        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                            Closed for <Segmented value={closure} onChange={setClosure} options={CLOSURES} />
+                        </div>
                         <div className="grid grid-cols-2 gap-2">
                             {ROADS.map((road) => (
                                 <Button key={road} variant="secondary" size="sm" className="capitalize" disabled={Boolean(accident)}
-                                    onClick={() => { act((sim) => addAccident(sim, road)); setRunning(true); }}>{road}</Button>
+                                    onClick={() => { act((sim) => addAccident(sim, road, closure)); setRunning(true); }}>{road}</Button>
                             ))}
                         </div>
                     </Panel>
@@ -234,9 +241,24 @@ const SignalSimPage = () => {
                     <Panel title="Send an ambulance" description="It gets a green light on its road">
                         <div className="grid grid-cols-2 gap-2">
                             {ROADS.map((road) => (
-                                <Button key={road} variant="secondary" size="sm" className="capitalize" onClick={() => { addAmbulance(simRef.current, road); setRunning(true); }}>{road}</Button>
+                                <Button key={road} variant="secondary" size="sm" className="capitalize" onClick={() => { act((sim) => addAmbulance(sim, road)); setRunning(true); }}>{road}</Button>
                             ))}
                         </div>
+                        {now.ambulances.length > 0 && (
+                            <ul className="mt-3 space-y-1 text-xs" aria-live="polite">
+                                {now.ambulances.map((a) => (
+                                    <li key={a.id}>
+                                        <span className="font-medium capitalize">{a.road}</span>: {a.stuck ? 'stuck behind the accident' : AMBULANCE_STATE[a.state]}
+                                        {a.state === 'approaching' && `, ${Math.round(a.toLine)} m from the line`}, {Math.floor(a.for)}s so far
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                        {now.ambulancesThrough.length > 0 && (
+                            <p className="mt-2 text-xs text-muted">
+                                {now.ambulancesThrough.length} got through, delayed {(now.ambulancesThrough.reduce((a, b) => a + b, 0) / now.ambulancesThrough.length).toFixed(1)}s on average.
+                            </p>
+                        )}
                     </Panel>
                 </div>
             </div>
