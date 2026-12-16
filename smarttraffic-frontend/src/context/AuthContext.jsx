@@ -8,19 +8,21 @@ export const AuthProvider = ({ children }) => {
     const [user, setUser] = useState(null);
     const [loading, setLoading] = useState(true);
     // status: checking | granted | denied | error
-    const [access, setAccess] = useState({ status: 'checking', role: null, userId: null });
+    const [access, setAccess] = useState({ status: 'checking', role: null, message: null, userId: null });
     const [attempt, setAttempt] = useState(0);
     const userId = user?.id ?? null;
 
     useEffect(() => {
         if (!userId) return;
         let cancelled = false;
-        const update = (status, role = null) => { if (!cancelled) setAccess({ status, role, userId }); };
+        const update = (status, role = null, message = null) => { if (!cancelled) setAccess({ status, role, message, userId }); };
         update('checking');
         apiFetch('/api/me')
             .then(async (res) => {
                 if (res.ok) return update('granted', (await res.json()).role);
-                update(res.status === 401 || res.status === 403 ? 'denied' : 'error');
+                if (res.status !== 401 && res.status !== 403) return update('error');
+                const body = await res.json().catch(() => null);
+                update(body?.status === 'pending' ? 'pending' : 'denied', null, body?.error);
             })
             .catch(() => update('error'));
         return () => { cancelled = true; };

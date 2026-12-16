@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import {
     FiActivity, FiAlertTriangle, FiArchive, FiBarChart2, FiBell, FiCpu, FiFileText, FiGrid,
-    FiInfo, FiMenu, FiMoon, FiPlay, FiSun, FiUploadCloud, FiX,
+    FiInfo, FiMenu, FiMoon, FiPlay, FiSun, FiUploadCloud, FiUsers, FiX,
 } from 'react-icons/fi';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -24,11 +24,12 @@ const groups = [
         { to: '/sumo-history', icon: FiArchive, label: 'SUMO history' },
     ] },
     { label: 'Project', items: [
+        { to: '/users', icon: FiUsers, label: 'Users', superOnly: true },
         { to: '/about', icon: FiInfo, label: 'About' },
     ] },
 ];
 
-const roleLabels = { admin: 'Administrator', operator: 'Operator', viewer: 'Viewer' };
+const roleLabels = { super_admin: 'Super admin', admin: 'Admin' };
 
 const AppLayout = () => {
     const [open, setOpen] = useState(false);
@@ -78,7 +79,7 @@ const AppLayout = () => {
                         <div key={group.label}>
                             <div className="mb-1.5 px-3 text-[11px] font-medium uppercase tracking-wider text-muted">{group.label}</div>
                             <div className="space-y-0.5">
-                                {group.items.map(({ to, icon: Icon, label }) => (
+                                {group.items.filter((i) => !i.superOnly || access.role === 'super_admin').map(({ to, icon: Icon, label }) => (
                                     <NavLink key={to} to={to} onClick={() => setOpen(false)}
                                         className={({ isActive }) => `flex h-9 items-center gap-3 rounded-lg px-3 text-sm transition-colors ${isActive
                                             ? 'bg-surface-2 font-semibold text-fg shadow-[inset_3px_0_0_var(--data)]'

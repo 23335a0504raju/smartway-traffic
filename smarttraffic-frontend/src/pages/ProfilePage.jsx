@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext';
 
 const ProfilePage = () => {
   const { user, access, signOut } = useAuth();
-  const roleLabel = { admin: 'Administrator', operator: 'Operator', viewer: 'Viewer' }[access.role] || 'User';
+  const roleLabel = access.role === 'super_admin' ? 'Super admin' : 'Admin';
 
   // Safe destructuring with fallbacks for common Google OAuth fields
   const { user_metadata } = user || {};

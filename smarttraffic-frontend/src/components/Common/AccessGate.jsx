@@ -10,11 +10,26 @@ const AccessGate = ({ children }) => {
 
     if (access.status === 'granted') return children;
 
+    if (access.status === 'pending') {
+        return (
+            <div className={box}>
+                <h1 className="text-2xl font-semibold">Waiting for approval</h1>
+                <p>{access.message}</p>
+                <p className="text-sm text-muted">Signed in as {user?.email}</p>
+                <div className="flex gap-3">
+                    <Button onClick={retryAccess}>Check again</Button>
+                    <Button variant="secondary" onClick={signOut}>Sign out</Button>
+                </div>
+            </div>
+        );
+    }
+
     if (access.status === 'denied') {
         return (
             <div className={box}>
                 <h1 className="text-2xl font-semibold">No access</h1>
-                <p>{user?.email} is not on the list of allowed users for this app.</p>
+                <p>{access.message || 'This account cannot use the app.'}</p>
+                <p className="text-sm text-muted">Signed in as {user?.email}</p>
                 <Button onClick={signOut}>Sign out</Button>
             </div>
         );

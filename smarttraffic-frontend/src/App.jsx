@@ -7,6 +7,7 @@ import AboutPage from './pages/AboutPage';
 import AlertsPage from './pages/AlertsPage';
 import AnalysisPage from './pages/AnalysisPage';
 import AnalyticsPage from './pages/AnalyticsPage';
+import ApprovePage from './pages/ApprovePage';
 import DashboardPage from './pages/DashboardPage';
 import EmergencyPage from './pages/EmergencyPage';
 import HistoryPage from './pages/HistoryPage';
@@ -15,6 +16,7 @@ import ProfilePage from './pages/ProfilePage';
 import SimulationPage from './pages/SimulationPage';
 import SumoHistoryPage from './pages/SumoHistoryPage';
 import SumoPage from './pages/SumoPage';
+import UsersPage from './pages/UsersPage';
 
 const ProtectedLayout = () => {
   const { user, loading } = useAuth();
@@ -29,6 +31,7 @@ const App = () => (
       <ToastProvider>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/approve" element={<ApprovePage />} />
           <Route element={<ProtectedLayout />}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/simulation" element={<SimulationPage />} />
@@ -39,6 +42,7 @@ const App = () => (
             <Route path="/analysis" element={<AnalysisPage />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="/users" element={<UsersPage />} />
             <Route path="/about" element={<AboutPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />

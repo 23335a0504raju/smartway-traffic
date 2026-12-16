@@ -10,6 +10,9 @@ const emptyForm = { file: null, pincode: '', city: '', state: '', country: 'Indi
 
 const UploadForm = ({ onUploaded }) => {
   const notify = useToast();
+  const { user, access } = useAuth();
+  // admins can only send alerts to their own address
+  const ownEmailOnly = access.role !== 'super_admin';
   const fileInput = useRef();
   const [form, setForm] = useState(emptyForm);
   const [uploading, setUploading] = useState(false);
@@ -70,7 +73,9 @@ const UploadForm = ({ onUploaded }) => {
         </div>
         {field('Road name', 'road_name', { required: true })}
         {field('Full address', 'address_line', { required: true })}
-        {field('Send alerts to', 'email', { type: 'email', required: true })}
+        {field('Send alerts to', 'email', ownEmailOnly
+          ? { type: 'email', value: user.email, disabled: true, onChange: undefined }
+          : { type: 'email', required: true })}
         <Button type="submit" className="w-full" loading={uploading} disabled={!form.file}>
           {uploading ? 'Uploading...' : 'Upload and analyze'}
         </Button>
@@ -81,10 +86,8 @@ const UploadForm = ({ onUploaded }) => {
 
 const AnalysisPage = () => {
   const notify = useToast();
-  const { access } = useAuth();
   const [videos, setVideos] = useState(null);
   const [error, setError] = useState(null);
-  const canUpload = access.role !== 'viewer';
 
   const load = useCallback(async () => {
     try {
@@ -123,8 +126,8 @@ const AnalysisPage = () => {
   return (
     <Page title="Videos" description="Upload road footage and browse what has been analyzed."
       actions={<Button variant="secondary" onClick={load}>Refresh</Button>}>
-      <div className={`grid items-start gap-3 ${canUpload ? 'lg:grid-cols-[320px_1fr]' : ''}`}>
-        {canUpload && <UploadForm onUploaded={load} />}
+      <div className="grid items-start gap-3 lg:grid-cols-[320px_1fr]">
+        <UploadForm onUploaded={load} />
         <div className="min-w-0">
           {error ? <Card><ErrorState message={error} onRetry={load} /></Card>
             : !videos ? <Card><Loading label="Loading videos..." /></Card>
@@ -144,7 +147,7 @@ const AnalysisPage = () => {
                               {vehicleCounts(v.analysis_summary).map(([type, n]) => <span key={type} className="capitalize text-muted">{type} <b className="tabular-nums text-fg">{n}</b></span>)}
                             </div>
                           </div>
-                          {access.role === 'admin' && <Button variant="ghost" size="sm" onClick={() => remove(v)} aria-label={`Delete ${v.filename}`}><FiTrash2 size={16} /></Button>}
+                          <Button variant="ghost" size="sm" onClick={() => remove(v)} aria-label={`Delete ${v.filename}`}><FiTrash2 size={16} /></Button>
                         </div>
                       ))}
                     </Card>
