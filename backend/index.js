@@ -7,7 +7,6 @@ import express from 'express';
 import fs from 'fs';
 import { OpenAI } from 'openai';
 import FormData from 'form-data'; // For sending files to AI engine
-import nodemailer from 'nodemailer';
 import path from 'path';
 import twilio from 'twilio';
 
@@ -22,7 +21,7 @@ const {
     alertRecipient, isSuper, makeDailyLimit, makeRequireRole, maySeeSnapshot, membersRouter,
 } = await import('./access.js');
 import { alreadyAlerted, deliveryStatus, needsAlert, trafficLogRow } from './incidents.js';
-import { makeOwnerMailer } from './mail.js';
+import { makeMailer } from './mail.js';
 import { makeStorage } from './storage.js';
 
 const app = express();
@@ -40,8 +39,8 @@ const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SER
 });
 
 const storage = makeStorage(supabase);
-const sendOwnerMail = makeOwnerMailer(process.env);
-const requireRole = makeRequireRole(supabase, { sendMail: sendOwnerMail, appUrl: allowedOrigins[0] });
+const mailer = makeMailer(process.env);
+const requireRole = makeRequireRole(supabase, { sendMail: mailer.send, appUrl: allowedOrigins[0] });
 const signedIn = requireRole('super_admin', 'admin');
 const superOnly = requireRole('super_admin');
 const dailyLimit = makeDailyLimit(supabase);
@@ -447,15 +446,7 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
             console.log("--- TRIGGERING ALERTS ---");
 
             // 3a. Send Email (Nodemailer)
-            if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
-                const transporter = nodemailer.createTransport({
-                    service: 'gmail',
-                    auth: {
-                        user: process.env.EMAIL_USER,
-                        pass: process.env.EMAIL_PASS ? process.env.EMAIL_PASS.replace(/"/g, '') : process.env.EMAIL_PASS
-                    }
-                });
-
+            if (mailer.configured) {
                 // Construct HTML Email Template
                 // Email content: Use the Summary, but format it slightly for HTML
                 // Replace newlines with <br> for the email body
@@ -521,10 +512,9 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
                 }
 
                 console.log("--- Attempting to Send Email ---");
-                console.log("EMAIL_USER defined:", !!process.env.EMAIL_USER);
+                console.log("Sending through relay:", !!process.env.MAIL_RELAY_URL);
 
-                await transporter.sendMail({
-                    from: process.env.EMAIL_USER,
+                await mailer.send({
                     to: recipient,
                     subject: `🚨 ACCIDENT ALERT at ${videoData?.city || 'Unknown'}`,
                     html: htmlContent, // Use HTML instead of text
@@ -533,7 +523,7 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
                     .then(() => delivered.push(true))
                     .catch(err => { delivered.push(false); console.error("Email API Failed:", err.message); });
             } else {
-                console.log("Email skipped: Credentials missing");
+                console.log("Email skipped: mail is not set up");
             }
 
             // 3b. Send WhatsApp (Twilio). It goes to the owner's phone, so only for their own videos.
