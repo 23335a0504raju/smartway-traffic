@@ -2,6 +2,10 @@ from ultralytics import YOLO
 import cv2
 import numpy as np
 import os
+import torch
+
+# More threads cost memory and do not help on a fraction of a CPU.
+torch.set_num_threads(int(os.environ.get("TORCH_THREADS", "1")))
 
 class VehicleDetector:
     
@@ -63,6 +67,15 @@ class VehicleDetector:
         self.prev_speeds = {}
         self.accelerations = {}
 
+
+    def new_media(self):
+        """Forget the previous file but keep the loaded model: loading a new
+        one for every analysis made memory grow past the server's limit."""
+        self.reset()
+        self.frame_counter = 0
+        self.min_track_hits = 15
+        for tracker in getattr(self.model.predictor, "trackers", []):
+            tracker.reset()
 
     def assign_lane(self, bbox, frame_width):
         x1, _ , x2, _ = bbox

@@ -72,6 +72,12 @@ class Videos(unittest.TestCase):
         with self.assertRaises(analysis.UnreadableMedia):
             analysis.analyze_file(ScriptedDetector([]), path)
 
+    def test_large_frames_are_shrunk_keeping_their_shape(self):
+        _, frames = analysis.open_media(self.video(3, np.zeros((1080, 1920, 3), np.uint8)))
+        self.assertEqual({f.shape[:2] for f in frames}, {(720, 1280)})
+        small = np.zeros((506, 898, 3), np.uint8)
+        self.assertIs(analysis.shrink(small), small)
+
     def test_short_video_counts_vehicles(self):
         summary = analysis.analyze_file(VehicleDetector(), self.video(60, cv2.imread(PHOTO)))
         self.assertEqual(summary.get("bus"), 1)
@@ -81,6 +87,20 @@ class RealModel(unittest.TestCase):
     def test_image_reports_its_vehicles(self):
         detector = VehicleDetector()
         detector.detect(cv2.imread(PHOTO), is_static=True)
+        self.assertEqual(detector.total_counts.get("bus"), 1)
+
+    def test_reused_detector_starts_clean_and_still_detects(self):
+        detector, frame = VehicleDetector(), cv2.imread(PHOTO)
+        for _ in range(20):
+            detector.detect(frame.copy())
+        self.assertEqual(detector.total_counts.get("bus"), 1)
+        detector.new_media()
+        self.assertEqual(detector.total_counts, {})
+        detector.detect(frame.copy(), is_static=True)  # a photo after a video
+        self.assertEqual(detector.total_counts.get("bus"), 1)
+        detector.new_media()
+        for _ in range(20):
+            detector.detect(frame.copy())  # and a video after that
         self.assertEqual(detector.total_counts.get("bus"), 1)
 
     def test_two_detectors_do_not_share_counts(self):

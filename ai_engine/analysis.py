@@ -13,6 +13,18 @@ PRIORITY = {"FIRE": 4, "ROLLOVER": 3, "DAMAGED": 2, "COLLISION": 1}
 SAMPLE_EVERY = 10
 SAMPLED_MIN_HITS = 2
 
+# The model resizes its input to 640 anyway. Larger frames only cost memory,
+# and the free server has 512 MB.
+MAX_SIDE = 1280
+
+
+def shrink(frame):
+    longest = max(frame.shape[:2])
+    if longest <= MAX_SIDE:
+        return frame
+    scale = MAX_SIDE / longest
+    return cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
 
 class UnreadableMedia(ValueError):
     """The file is neither an image nor a video we can decode."""
@@ -50,7 +62,7 @@ def open_media(path):
     """Returns (is_image, frames). Releases the video when iteration ends."""
     image = cv2.imread(path)
     if image is not None:
-        return True, iter([image])
+        return True, iter([shrink(image)])
 
     capture = cv2.VideoCapture(path)
     ok, first = capture.read()
@@ -60,12 +72,12 @@ def open_media(path):
 
     def frames():
         try:
-            yield first
+            yield shrink(first)
             while True:
                 ok, frame = capture.read()
                 if not ok:
                     return
-                yield frame
+                yield shrink(frame)
         finally:
             capture.release()
 

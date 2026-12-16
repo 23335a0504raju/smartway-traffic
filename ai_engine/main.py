@@ -64,15 +64,15 @@ app.add_middleware(
 # =========================
 
 try:
-    VehicleDetector()  # fail loudly at startup if the model cannot load
+    shared_detector = VehicleDetector()  # fail loudly at startup if the model cannot load
     model_ready = True
     print("YOLOv8 Model Loaded Successfully")
 except Exception as e:
     print(f"Model Load Failed: {e}")
     model_ready = False
 
-# Each analysis gets its own detector, so counts and tracking never mix. Only one
-# runs at a time, which also keeps memory low enough for a small server.
+# The model is loaded once. Only one analysis runs at a time and each starts
+# from a clean state, so counts and tracking never mix.
 analysis_lock = threading.Lock()
 
 controller = TrafficController()
@@ -194,7 +194,8 @@ async def generate_frames(filename):
 
         # Inference is slow and synchronous: run it off the event loop so the
         # server can still answer other requests.
-        detector = await asyncio.to_thread(VehicleDetector)
+        detector = shared_detector
+        detector.new_media()
         is_image, frames = analysis.open_media(video_path)
         incident = analysis.Incident()
         snapshot = None
@@ -266,7 +267,8 @@ def process_video(req: ProcessRequest):
         if path is None:
             raise HTTPException(404, "File not found")
         try:
-            summary = analysis.analyze_file(VehicleDetector(), path)
+            shared_detector.new_media()
+            summary = analysis.analyze_file(shared_detector, path)
         except analysis.UnreadableMedia as e:
             raise HTTPException(422, str(e))
         summary["snapshot"] = storage.publish_snapshot(work, summary["snapshot"])
