@@ -10,7 +10,7 @@ const AboutPage = () => {
 
   return (
     <Page title="Intelligent Traffic Management for Smart Cities" description="B.Tech project, Computer Science and Engineering">
-      <div className="grid max-w-4xl gap-3">
+      <div className="grid items-start gap-3 lg:grid-cols-2">
         <Panel title="Abstract">
           <p className="text-sm leading-relaxed">Traffic congestion is a major problem in modern cities, leading to delays, increased fuel consumption, and emergency response inefficiencies. <strong>Smart Way Traffic</strong> is an intelligent system designed to analyze traffic flow, detect congestion, and optimize signal timings using AI-powered video analysis.</p>
         </Panel>

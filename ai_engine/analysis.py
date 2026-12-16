@@ -1,6 +1,7 @@
 """What the live stream and the upload analysis share: reading frames, and
 remembering what was found across a whole video (the detector judges one frame
 at a time)."""
+import base64
 import os
 import uuid
 
@@ -24,6 +25,59 @@ def shrink(frame):
         return frame
     scale = MAX_SIDE / longest
     return cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+
+
+# What the vision model is shown: frames spread over the whole clip, so an accident
+# the motion rules miss is still seen, plus a couple they found suspicious.
+EVEN_FRAMES = 6
+FLAGGED_FRAMES = 2
+REVIEW_SIDE = 768
+
+
+class ReviewFrames:
+    """Collects those frames without knowing how long the video is. Give it
+    frames before the detector sees them: the detector draws on them."""
+
+    def __init__(self):
+        self._even = []  # (number, jpeg), always evenly spaced
+        self._flagged = []
+        self._stride = 1
+        self._seen = 0
+
+    def add(self, frame):
+        number, self._seen = self._seen, self._seen + 1
+        if number % self._stride:
+            return
+        self._even.append((number, _jpeg(frame)))
+        if len(self._even) >= 2 * EVEN_FRAMES:
+            self._even = self._even[::2]
+            self._stride *= 2
+
+    def flag(self, frame, number):
+        """Keeps the first and the latest suspicious frame."""
+        item = (number, _jpeg(frame))
+        if len(self._flagged) < FLAGGED_FRAMES:
+            self._flagged.append(item)
+        else:
+            self._flagged[-1] = item
+
+    def encoded(self):
+        """Base64 JPEGs in time order."""
+        even = self._even
+        if len(even) > EVEN_FRAMES:
+            step = (len(even) - 1) / (EVEN_FRAMES - 1)
+            even = [even[round(i * step)] for i in range(EVEN_FRAMES)]
+        chosen = dict(even)
+        chosen.update(dict(self._flagged))
+        return [base64.b64encode(chosen[n]).decode() for n in sorted(chosen)]
+
+
+def _jpeg(frame):
+    longest = max(frame.shape[:2])
+    if longest > REVIEW_SIDE:
+        scale = REVIEW_SIDE / longest
+        frame = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])[1].tobytes()
 
 
 class UnreadableMedia(ValueError):
@@ -100,12 +154,17 @@ def analyze_file(detector, path):
     incident = Incident()
     snapshot = None
     max_vehicles = 0
+    review = ReviewFrames()
 
     for number, frame in enumerate(frames):
         # Always include the first frame, so very short clips are still looked at.
         if number % SAMPLE_EVERY:
             continue
+        clean = frame.copy()
+        review.add(clean)
         result = detector.detect(frame, is_static=is_image)
+        if result["accident"]:
+            review.flag(clean, number // SAMPLE_EVERY)
         incident.update(result)
         max_vehicles = max(max_vehicles, result["count"])
         if snapshot is None and (result["accident"] or is_image):
@@ -116,4 +175,5 @@ def analyze_file(detector, path):
         **incident.fields(),
         "max_vehicles": max_vehicles,
         "snapshot": snapshot,
+        "frames": review.encoded(),
     }

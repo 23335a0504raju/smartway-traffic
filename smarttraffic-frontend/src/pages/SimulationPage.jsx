@@ -25,6 +25,7 @@ const SimulationPage = () => {
     const [finalCounts, setFinalCounts] = useState(null);
     const [aiReport, setAiReport] = useState(null);
     const [alertStatus, setAlertStatus] = useState(null);
+    const [verdict, setVerdict] = useState(null); // the server's decision, known after saving
     const [isSaved, setIsSaved] = useState(false);
     const [snapshotPath, setSnapshotPath] = useState(null);
     const [isPaused, setIsPaused] = useState(false);
@@ -57,6 +58,7 @@ const SimulationPage = () => {
         setFinalCounts(null);
         setAiReport(null);
         setAlertStatus(null);
+        setVerdict(null);
         setIsSaved(false);
         latestMetricsRef.current = {}; // Reset metrics
 
@@ -200,6 +202,7 @@ const SimulationPage = () => {
             .then(data => {
                 setIsSaved(true);
                 setAlertStatus(data.alert_status);
+                setVerdict(data.video?.analysis_summary?.verification || null);
                 // Show the report modal immediately (Results Pop-up)
                 if (data.ai_report) {
                     setAiReport(data.ai_report);
@@ -218,7 +221,17 @@ const SimulationPage = () => {
 
     const running = status === 'running';
     const pairs = toPairs(vehicleCounts);
-    const incident = finalCounts && (finalCounts._emergency || finalCounts._accident_type || finalCounts.ACCIDENT > 0);
+    const flagged = finalCounts && (finalCounts._emergency || finalCounts._accident_type || finalCounts.ACCIDENT > 0);
+    let outcome = flagged
+        ? { tone: 'bg-warning-soft text-warning', text: 'Possible incident. Saving checks it with AI.' }
+        : { tone: 'bg-surface-2 text-fg', text: 'Nothing suspicious seen. Saving checks it with AI.' };
+    if (verdict) {
+        outcome = {
+            confirmed: { tone: 'bg-danger-soft text-danger', text: `Accident confirmed: ${verdict.type?.toLowerCase()}. ${verdict.reason}` },
+            clear: { tone: 'bg-success-soft text-success', text: `No accident. ${verdict.reason}` },
+            unavailable: { tone: 'bg-warning-soft text-warning', text: 'Needs review: the AI check was not available. No alert was sent.' },
+        }[verdict.status];
+    }
 
     return (
         <Page title="Live detection" description="Watch the model detect and track vehicles frame by frame.">
@@ -264,9 +277,7 @@ const SimulationPage = () => {
                         <Button variant="secondary" onClick={() => setStatus('idle')}>Close</Button>
                         {!isSaved && <Button icon={<FiSave />} loading={saving} onClick={handleSaveResults}>{saving ? 'Generating report...' : 'Save and generate report'}</Button>}
                     </>}>
-                    <div className={`rounded-lg p-4 text-sm font-semibold ${incident ? 'bg-danger-soft text-danger' : 'bg-success-soft text-success'}`}>
-                        {incident ? `Incident detected${finalCounts._accident_type ? `: ${finalCounts._accident_type}` : ''}` : 'No incident detected'}
-                    </div>
+                    <div role="status" className={`rounded-lg p-4 text-sm font-semibold ${outcome.tone}`}>{outcome.text}</div>
                     <div className="flex flex-wrap gap-2">
                         {toPairs(finalCounts).map(([type, n]) => <Badge key={type}><span className="capitalize">{type}</span><b className="text-fg">{n}</b></Badge>)}
                     </div>
@@ -274,7 +285,7 @@ const SimulationPage = () => {
                     {snapshotPath && <SnapshotImage path={snapshotPath} alt="Snapshot from the video" className="w-full rounded-lg" />}
                     {isSaved
                         ? <div className="report-content border-t border-line pt-4" dangerouslySetInnerHTML={{ __html: sanitizeReport(aiReport || 'No report was generated.') }} />
-                        : <p className="text-sm text-muted">Saving stores these results, generates the AI report, and sends alerts if an incident was detected.</p>}
+                        : <p className="text-sm text-muted">Saving has the video checked by AI, stores the results, writes a report, and sends alerts if an accident is confirmed.</p>}
                 </Modal>
             )}
         </Page>

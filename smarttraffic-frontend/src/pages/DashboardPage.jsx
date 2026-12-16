@@ -45,13 +45,12 @@ const DashboardPage = () => {
 
   const load = useCallback(async () => {
     try {
-      const [logs, videos, sumo] = await Promise.all([
+      const [logs, videos] = await Promise.all([
         supabase.from('traffic_logs').select('id, vehicle_count, emergency_detected, analysis_data, created_at, videos(road_name, city)').order('created_at', { ascending: false }).limit(30),
         apiFetch('/api/videos'),
-        apiFetch('/api/sumo/sessions'),
       ]);
       if (logs.error || !videos.ok) throw new Error('load failed');
-      setData({ logs: logs.data || [], videos: await videos.json(), sumo: sumo.ok ? await sumo.json() : [] });
+      setData({ logs: logs.data || [], videos: await videos.json() });
       setError(null);
     } catch (err) {
       console.error(err);
@@ -69,7 +68,7 @@ const DashboardPage = () => {
 
   if (!data) return <Page title="Dashboard">{error ? <ErrorState message={error} onRetry={load} /> : <Loading />}</Page>;
 
-  const { logs, videos, sumo } = data;
+  const { logs, videos } = data;
   const vehicles = logs.reduce((n, l) => n + (l.vehicle_count || 0), 0);
   const incidents = logs.filter((l) => l.emergency_detected);
   const chart = [...logs].reverse().map((l) => ({ time: formatDate(l.created_at).replace(/,? \d{4}/, ''), vehicles: l.vehicle_count || 0 }));
@@ -82,7 +81,7 @@ const DashboardPage = () => {
         <Stat label="Vehicles detected" value={vehicles.toLocaleString()} />
         <Stat label="Incidents" value={incidents.length} tone={incidents.length ? 'danger' : undefined} />
         <Stat label="Vehicles per analysis" value={logs.length ? Math.round(vehicles / logs.length) : 0} />
-        <Stat label="Videos" value={videos.length} hint={`${sumo.length} SUMO simulations`} />
+        <Stat label="Videos" value={videos.length} />
       </div>
       <div className="mt-3 grid gap-3 xl:grid-cols-3">
         <Panel className="xl:col-span-2" title="Traffic volume" description="Vehicles per saved analysis">
@@ -106,7 +105,7 @@ const DashboardPage = () => {
             </div>
           )) : <EmptyState title="All clear">No incidents in recent analyses.</EmptyState>}
         </Panel>
-        <Panel className="xl:col-span-2" title="Recent videos" bodyClassName="divide-y divide-line" action={viewAll('/analysis')}>
+        <Panel className="xl:col-span-3" title="Recent videos" bodyClassName="divide-y divide-line" action={viewAll('/analysis')}>
           {videos.length ? videos.slice(0, 5).map((v) => (
             <button key={v.id} type="button" onClick={() => setSelected(v)} className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-surface-2">
               <span className="min-w-0 flex-1">
@@ -116,14 +115,6 @@ const DashboardPage = () => {
               <Badge tone={statusBadge(v).tone}>{statusBadge(v).label}</Badge>
             </button>
           )) : <EmptyState title="No videos yet">Upload footage from the Videos page.</EmptyState>}
-        </Panel>
-        <Panel title="SUMO simulations" bodyClassName="divide-y divide-line" action={viewAll('/sumo-history')}>
-          {sumo.length ? sumo.slice(0, 5).map((s) => (
-            <div key={s.id} className="px-5 py-3">
-              <div className="truncate text-sm font-medium">{s.network_name}</div>
-              <div className="text-xs text-muted">{s.total_vehicles} vehicles · {s.junction_count} junctions</div>
-            </div>
-          )) : <EmptyState title="No simulations yet" />}
         </Panel>
       </div>
     </Page>

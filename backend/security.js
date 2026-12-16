@@ -64,7 +64,6 @@ function makeUpload(extensions, maxBytes) {
 
 export const mediaUpload = makeUpload(
     ['.mp4', '.avi', '.mov', '.mkv', '.webm', '.jpg', '.jpeg', '.png', '.webp', '.bmp'], 50 * MB); // Supabase's free plan limit per file
-export const zipUpload = makeUpload(['.zip'], 20 * MB);
 
 const limiter = (limit) => rateLimit({
     windowMs: 15 * 60 * 1000,

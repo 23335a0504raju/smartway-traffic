@@ -14,6 +14,9 @@ export function hasIncident(summary) {
     return s.emergency === true || Boolean(s.accident_type) || Number(s.ACCIDENT) > 0;
 }
 
+/** True when nobody could check the video, so neither "accident" nor "normal" is known. */
+export const needsReview = (summary) => normalizeSummary(summary).verification?.status === 'unavailable';
+
 /** An analysis still "processing" after this long was interrupted, e.g. by a server restart. */
 const STALL_MS = 15 * 60 * 1000;
 
@@ -24,6 +27,7 @@ export function statusBadge(video) {
     if (isAnalyzing(video)) return { tone: 'warning', label: 'Analyzing' };
     if (video.status === 'processing') return { tone: 'warning', label: 'Interrupted' };
     if (video.status !== 'processed') return { tone: 'warning', label: String(video.status).replace(/_/g, ' ') };
+    if (needsReview(video.analysis_summary)) return { tone: 'warning', label: 'Needs review' };
     return hasIncident(video.analysis_summary) ? { tone: 'danger', label: 'Incident' } : { tone: 'success', label: 'Analyzed' };
 }
 

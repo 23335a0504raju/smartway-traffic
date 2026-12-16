@@ -32,7 +32,6 @@ const seed = () => ({
         { id: 't-alice', owner_email: ALICE, video_id: 'v-alice', emergency_detected: true, snapshot_url: `uploads/${SHOT}` },
     ],
     alert_messages: [],
-    sumo_sessions: [{ id: 's-owner', owner_email: OWNER }],
     usage_events: [],
 });
 
@@ -136,7 +135,6 @@ test('everyone lists only their own records, the super admin included', async ()
     assert.deepEqual(await ids(OWNER, '/api/videos'), ['v-owner']);
     assert.deepEqual(await ids(BOB, '/api/videos'), []);
     assert.deepEqual(await ids(BOB, '/api/emergencies'), []);
-    assert.deepEqual(await ids(ALICE, '/api/sumo/sessions'), []);
 });
 
 test('an admin cannot touch another person\'s video', async () => {
@@ -157,9 +155,26 @@ test('a saved snapshot cannot be read or reused by someone else', async () => {
 });
 
 test('an admin\'s alert goes only to their own address', async () => {
+    db.videos[1].analysis_summary = { verification: { status: 'confirmed', type: 'COLLISION', reason: 'r' } };
     const save = await call(ALICE, 'PUT', '/api/videos/v-alice/analysis', { analysis_summary: { ACCIDENT: 1 } });
     assert.equal(save.status, 200);
     assert.deepEqual(db.alert_messages.map((a) => [a.recipient, a.owner_email]), [[ALICE, ALICE]]);
+});
+
+test('the browser cannot declare an accident; only the stored AI verdict counts', async () => {
+    const forged = { ACCIDENT: 1, accident_type: 'FIRE', emergency: true, verification: { status: 'confirmed', type: 'FIRE' } };
+    const save = () => call(ALICE, 'PUT', '/api/videos/v-alice/analysis', { analysis_summary: forged });
+
+    // no verdict yet and nothing to check it with: needs review, no alert
+    assert.equal((await save()).body.video.analysis_summary.verification.status, 'unavailable');
+    db.videos[1].analysis_summary = { verification: { status: 'clear', reason: 'Traffic only.' } };
+    assert.equal((await save()).body.alert_status, null);
+    assert.equal(db.alert_messages.length, 0);
+
+    db.videos[1].analysis_summary = { verification: { status: 'confirmed', type: 'ROLLOVER', reason: 'r' } };
+    await call(ALICE, 'PUT', '/api/videos/v-alice/analysis', { analysis_summary: {} });
+    assert.equal(db.alert_messages.length, 1);
+    assert.equal((await call(BOB, 'POST', '/api/videos/v-alice/verify')).status, 404);
 });
 
 test('admins have a daily limit, the super admin does not', async () => {

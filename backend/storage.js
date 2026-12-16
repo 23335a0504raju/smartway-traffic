@@ -21,6 +21,13 @@ export function makeStorage(supabase, dir = 'uploads') {
             if (error) throw error;
         },
 
+        async saveSnapshot(name, buffer) {
+            const { error } = await bucket().upload(`snapshots/${name}`, buffer, { contentType: 'image/jpeg' });
+            if (error) throw error;
+            await fs.promises.mkdir(dir, { recursive: true });
+            await fs.promises.writeFile(path.join(dir, name), buffer);
+        },
+
         /** Path of a local copy of the snapshot, fetching it if needed. Null if it does not exist. */
         async localSnapshot(name) {
             const local = path.join(dir, name);

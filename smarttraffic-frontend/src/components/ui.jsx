@@ -46,7 +46,7 @@ export const Panel = ({ title, description, action, children, className, bodyCla
 );
 
 export const Page = ({ title, description, actions, children }) => (
-    <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div className="mx-auto w-full max-w-[1800px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
         <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
             <div>
                 <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{title}</h1>

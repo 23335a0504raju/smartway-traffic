@@ -4,7 +4,7 @@ import SnapshotImage from '../components/Common/SnapshotImage';
 import { Badge, Card, EmptyState, ErrorState, Loading, Page, Segmented, usePagination } from '../components/ui';
 import { sanitizeReport } from '../lib/sanitize';
 import { supabase } from '../lib/supabaseClient';
-import { formatDateTime, incidentLabel, reportOf, sumCounts, vehicleCounts } from '../lib/traffic';
+import { formatDateTime, incidentLabel, reportOf, sumCounts, vehicleCounts, needsReview } from '../lib/traffic';
 
 const HistoryPage = () => {
   const [logs, setLogs] = useState(null);
@@ -43,7 +43,9 @@ const HistoryPage = () => {
                             <span className="block truncate text-sm font-medium">{log.videos?.filename || 'Deleted video'}</span>
                             <span className="block text-xs text-muted">{formatDateTime(log.created_at)} · {sumCounts(counts)} vehicles</span>
                           </span>
-                          {log.emergency_detected ? <Badge tone="danger">{incidentLabel(log.analysis_data)}</Badge> : <Badge tone="success">Normal</Badge>}
+                          {log.emergency_detected ? <Badge tone="danger">{incidentLabel(log.analysis_data)}</Badge>
+                            : needsReview(log.analysis_data) ? <Badge tone="warning">Needs review</Badge>
+                              : <Badge tone="success">Normal</Badge>}
                           <FiChevronDown className={`shrink-0 text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
                         </button>
                         {open && (

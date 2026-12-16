@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import axios from 'axios';
 import cors from 'cors';
@@ -6,7 +7,6 @@ import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import { OpenAI } from 'openai';
-import FormData from 'form-data'; // For sending files to AI engine
 import path from 'path';
 import twilio from 'twilio';
 
@@ -15,14 +15,15 @@ dotenv.config();
 // Imported after dotenv so it can validate the environment.
 const {
     aiHeaders, allowedOrigins, createStreamTicket, escapeHtml, expensiveLimit, generalLimit,
-    mediaUpload, snapshotName, uploadErrorHandler, zipUpload,
+    mediaUpload, snapshotName, uploadErrorHandler,
 } = await import('./security.js');
 const {
     alertRecipient, isSuper, makeDailyLimit, makeRequireRole, maySeeSnapshot, membersRouter,
 } = await import('./access.js');
-import { alreadyAlerted, deliveryStatus, needsAlert, trafficLogRow } from './incidents.js';
+import { alreadyAlerted, applyVerdict, deliveryStatus, isDecided, needsAlert, trafficLogRow } from './incidents.js';
 import { makeMailer } from './mail.js';
 import { makeStorage } from './storage.js';
+import { makeVerifier, withRetry } from './verify.js';
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -42,7 +43,6 @@ const storage = makeStorage(supabase);
 const mailer = makeMailer(process.env);
 const requireRole = makeRequireRole(supabase, { sendMail: mailer.send, appUrl: allowedOrigins[0] });
 const signedIn = requireRole('super_admin', 'admin');
-const superOnly = requireRole('super_admin');
 const dailyLimit = makeDailyLimit(supabase);
 // Every record has an owner, and each person works only with their own.
 
@@ -52,6 +52,26 @@ const model = genAI.getGenerativeModel({
     model: "gemini-2.5-flash",
     generationConfig: { responseMimeType: "application/json" }
 });
+
+const verifyAccident = makeVerifier(process.env);
+
+/** Looks at a stored video: the AI engine picks frames, the vision model judges them. */
+async function judgeVideo(filename) {
+    const { data: result } = await axios.post(`${process.env.AI_ENGINE_URL}/api/process_video/`,
+        { filename }, { headers: aiHeaders, timeout: 10 * 60 * 1000 });
+    if (result.status !== 'success') throw new Error('AI engine returned no result');
+
+    const { snapshot, frames = [], ...summary } = result.summary;
+    const { frame, ...verdict } = await verifyAccident(frames);
+    // keep the frame that shows the accident, for the report and the email
+    if (verdict.status === 'confirmed') {
+        const name = `snapshot_${crypto.randomBytes(16).toString('hex')}.jpg`;
+        await storage.saveSnapshot(name, Buffer.from(frames[frame] ?? frames[0], 'base64'))
+            .then(() => { verdict.snapshot = name; })
+            .catch((err) => console.error('Snapshot save failed:', err.message));
+    }
+    return { summary: applyVerdict(summary, verdict), snapshot: verdict.snapshot || snapshotName(snapshot) };
+}
 
 // --- Routes ---
 
@@ -114,16 +134,11 @@ async function analyzeUpload(videoId, filename, owner) {
     const finish = (changes) => supabase
         .from('videos').update(changes).eq('id', videoId).eq('status', 'processing').select('id');
     try {
-        const { data: result } = await axios.post(`${process.env.AI_ENGINE_URL}/api/process_video/`,
-            { filename }, { headers: aiHeaders, timeout: 10 * 60 * 1000 });
-        if (result.status !== 'success') throw new Error('AI engine returned no result');
-
-        const { snapshot, ...summary } = result.summary;
+        const { summary, snapshot: name } = await judgeVideo(filename);
         const { data: updated, error } = await finish({ status: 'processed', analysis_summary: summary });
         if (error) throw error;
 
         if (updated.length && needsAlert(summary)) {
-            const name = snapshotName(snapshot);
             const row = trafficLogRow(videoId, summary, { snapshotPath: name && `uploads/${name}` });
             await saveTrafficLog({ ...row, owner_email: owner });
         }
@@ -249,6 +264,28 @@ app.delete('/api/videos/:id', signedIn, async (req, res) => {
     }
 });
 
+// Ask again when the vision model could not be reached.
+app.post('/api/videos/:id/verify', expensiveLimit, signedIn, dailyLimit('report'), async (req, res) => {
+    try {
+        const { data: video, error: findError } = await supabase
+            .from('videos').select('id, filepath').eq('id', req.params.id).eq('owner_email', req.user.email).single();
+        if (findError || !video) return res.status(404).json({ error: 'Video not found' });
+
+        const { summary, snapshot } = await judgeVideo(video.filepath);
+        const { error } = await supabase
+            .from('videos').update({ status: 'processed', analysis_summary: summary }).eq('id', video.id);
+        if (error) throw error;
+        if (needsAlert(summary)) {
+            const row = trafficLogRow(video.id, summary, { snapshotPath: snapshot && `uploads/${snapshot}` });
+            await saveTrafficLog({ ...row, owner_email: req.user.email });
+        }
+        res.json({ verification: summary.verification });
+    } catch (err) {
+        console.error('Verify Error:', err.response?.data?.detail || err.message);
+        res.status(502).json({ error: 'Could not check this video, try again in a moment' });
+    }
+});
+
 // 5. Update Analysis (For saving results from Simulation Page)
 app.put('/api/videos/:id/analysis', expensiveLimit, signedIn, dailyLimit('report'), async (req, res) => {
     try {
@@ -261,7 +298,7 @@ app.put('/api/videos/:id/analysis', expensiveLimit, signedIn, dailyLimit('report
 
         // Check ownership before spending anything on Gemini or alerts
         const { data: owned } = await supabase
-            .from('videos').select('id').eq('id', id).eq('owner_email', req.user.email);
+            .from('videos').select('id, filepath, analysis_summary').eq('id', id).eq('owner_email', req.user.email);
         if (!owned?.length) return res.status(404).json({ error: 'Video not found' });
 
         // Never use a client-supplied path. Only accept the name of a snapshot we
@@ -277,6 +314,22 @@ app.put('/api/videos/:id/analysis', expensiveLimit, signedIn, dailyLimit('report
             await storage.localSnapshot(name);
         }
 
+        // Whether there was an accident is decided here, never by the browser.
+        let verdict = owned[0].analysis_summary?.verification;
+        if (!isDecided(verdict)) {
+            verdict = await judgeVideo(owned[0].filepath)
+                .then((judged) => judged.summary.verification)
+                .catch((err) => {
+                    console.error('Verification failed:', err.message);
+                    return { status: 'unavailable', reason: 'The video could not be checked.' };
+                });
+        }
+        analysis_summary = applyVerdict(analysis_summary, verdict);
+        if (verdict.snapshot) {
+            snapshot_path = `uploads/${verdict.snapshot}`;
+            await storage.localSnapshot(verdict.snapshot);
+        }
+
         let aiReport = "AI Report not generated (Missing Key or Snapshot)";
 
         // DEBUGGING LOGS
@@ -288,42 +341,18 @@ app.put('/api/videos/:id/analysis', expensiveLimit, signedIn, dailyLimit('report
         // --- Google Gemini Integration ---
         if (process.env.GEMINI_API_KEY) {
             try {
-                const trafficLightCount = analysis_summary['traffic light'] || analysis_summary['traffic_light'] || 0;
-
                 const promptText = `
-                    **Advanced Traffic Analysis Request**
-                    
-                    **Context**: Smart Traffic Management System.
-                    **Input Data**: ${JSON.stringify(analysis_summary)}
-                    
-                    CRITICAL INSTRUCTION - VISUAL FORENSICS:
-                    Analyze the included snapshot image with extreme scrutiny for:
-                    1. **FIRE / SMOKE**: Any vehicle on fire or emitting thick smoke constitutes a "FIRE ACCIDENT".
-                    2. **SEVERE DEFORMITY**: Vehicles that are "creased", "shape out", crushed, or have major structural damage.
-                    3. **Unusual Orientation**: Vehicles upside down, on their side, overturned, or facing perpendicular (rollovers).
-                    4. **Police/Emergency Vehicles**: Check for light bars, sirens, or specific liveries.
+You write reports for a traffic monitoring system.
+Data from the video: ${JSON.stringify(analysis_summary)}
+The "verification" field is the final decision on whether there was an accident:
+confirmed, clear, or unavailable (nobody could check, so claim neither). Do not contradict it.
+${snapshot_path ? 'A snapshot from the video is attached.' : ''}
 
-                    **Task**: Analyze the provided data` + (snapshot_path ? " and the surveillance snapshot" : "") + ` to provide a detailed safety report.
-                    
-                    **REQUIRED OUTPUT FORMAT (JSON ONLY)**:
-                    You must return a valid JSON object with exactly three keys:
-                    1. "updated_data": An object containing corrected counts and alerts based on visual evidence.
-                       - If fire detected: { "ACCIDENT": 1, "alerts": ["Fire Accident Detected"] }
-                       - If overturned vehicle: { "ACCIDENT": 1, "alerts": ["Rollover Accident Detected"] }
-                       - If police visible: { "police": 1 }
-                       - Merge these with initial input.
-                    
-                    2. "html_report": A string containing an HTML-formatted detailed report. Use <h3>, <ul>, <li>, <strong> tags.
-                       - Section 1: Infrastructure.
-                       - Section 2: Visual Evidence (Mention Fire/Smoke/Orientation if present).
-                       - Section 3: Accident Analysis.
-                       - Section 4: Recommendations.
-                    
-                    3. "sms_summary": A concise plain-text summary (max 160 chars).
-                       - Example: "🚨 FIRE ACCIDENT: Vehicle on fire at [Location]. Emergency services required."
-                    
-                    Do NOT include markdown code blocks. Just the raw JSON object.
-                `;
+Reply with JSON with exactly two keys:
+"html_report": an HTML report using <h3>, <ul>, <li>, <strong>, with sections for
+  infrastructure, what is visible, accident assessment and recommendations.
+"sms_summary": plain text, at most 160 characters.
+`;
 
                 let promptParts = [promptText];
 
@@ -341,7 +370,7 @@ app.put('/api/videos/:id/analysis', expensiveLimit, signedIn, dailyLimit('report
                     console.log("Generating Text-Only Report (No Snapshot)");
                 }
 
-                const result = await model.generateContent(promptParts);
+                const result = await withRetry(() => model.generateContent(promptParts, { timeout: 60000 }));
                 const response = await result.response;
                 const jsonText = response.text();
 
@@ -359,18 +388,6 @@ app.put('/api/videos/:id/analysis', expensiveLimit, signedIn, dailyLimit('report
 
                     aiReport = parsed.html_report;      // For Email & Web
                     var smsSummary = parsed.sms_summary; // For WhatsApp
-
-                    // Merge Vision Corrections into Analysis Data
-                    if (parsed.updated_data) {
-                        analysis_summary = { ...analysis_summary, ...parsed.updated_data };
-
-                        // Merge alerts array specifically to avoid overwrite
-                        if (parsed.updated_data.alerts && analysis_summary.alerts) {
-                            // Combine unique alerts
-                            const combinedAlerts = new Set([...analysis_summary.alerts, ...parsed.updated_data.alerts]);
-                            analysis_summary.alerts = Array.from(combinedAlerts);
-                        }
-                    }
                 } catch (e) {
                     console.error("Failed to parse Gemini JSON:", e);
                     aiReport = jsonText; // Fallback to raw text
@@ -381,7 +398,8 @@ app.put('/api/videos/:id/analysis', expensiveLimit, signedIn, dailyLimit('report
 
             } catch (aiError) {
                 console.error("Gemini Failed:", aiError.message);
-                aiReport = "AI Analysis Failed: " + aiError.message;
+                aiReport = "AI Analysis Failed: the report service was busy. The results are saved.";
+                var smsSummary = verdict.reason; // the alert still says what was seen
             }
         }
 
@@ -437,7 +455,7 @@ app.put('/api/videos/:id/analysis', expensiveLimit, signedIn, dailyLimit('report
 Time: ${new Date().toLocaleString()}
 Location: ${locationStr}
 Severity: HIGH
-Detected: ${analysis_summary['ACCIDENT'] || 1} Vehicle(s) involved.
+Detected: ${verdict.type}. ${verdict.reason}
 
 VIEW LOCATION: ${mapLink}
 SNAPSHOT: ${snapshot_path || 'Not Available'}
@@ -565,97 +583,6 @@ SNAPSHOT: ${snapshot_path || 'Not Available'}
     } catch (error) {
         console.error('Update Analysis Error:', error);
         res.status(500).json({ error: 'Failed to update analysis' });
-    }
-});
-
-// --- Legacy & Control Endpoints ---
-
-// =========================
-// SUMO SIMULATION ENDPOINTS
-// =========================
-
-// 6. Proxy to AI Engine for SUMO Upload & Save to DB
-// Since Express uses multer, we intercept the file and pass it to Python
-app.post('/api/sumo/analyze', expensiveLimit, signedIn, dailyLimit('sumo'), zipUpload.single('file'), async (req, res) => {
-    try {
-        if (!req.file) return res.status(400).json({ error: 'No ZIP file uploaded' });
-
-        const formData = new FormData();
-        formData.append('file', fs.createReadStream(req.file.path), {
-            filename: req.file.originalname,
-            contentType: 'application/zip'
-        });
-
-        // 1. Send to Python AI Engine
-        const aiResponse = await axios.post(`${process.env.AI_ENGINE_URL}/api/sumo/upload`, formData, {
-            headers: { ...formData.getHeaders(), ...aiHeaders }
-        });
-
-        const analysisData = aiResponse.data.data; // The returned JSON from python
-
-        // 2. Save Result to Database
-        const { data: dbRecord, error } = await supabase
-            .from('sumo_sessions')
-            .insert([{
-                owner_email: req.user.email,
-                session_id: aiResponse.data.session_id,
-                network_name: analysisData.network_name,
-                junction_count: analysisData.junction_count,
-                total_vehicles: analysisData.total_vehicles_simulated,
-                emergency_detected: analysisData.emergency_detected,
-                vehicle_summary: analysisData.vehicle_summary,
-                junction_data: analysisData.junction_data
-            }])
-            .select()
-            .single();
-
-        if (error) console.error("DB Insert Error for SUMO:", error);
-
-        // Clean up temp file
-        fs.unlinkSync(req.file.path);
-
-        res.json({
-            message: 'Analysis complete',
-            db_record: dbRecord,
-            analysis: analysisData
-        });
-
-    } catch (error) {
-        console.error('SUMO Analyze Error:', error.response?.data || error.message);
-        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-        res.status(500).json({ error: 'Simulation Analysis Failed' });
-    }
-});
-
-// 7. Get Past SUMO Sessions
-app.get('/api/sumo/sessions', signedIn, async (req, res) => {
-    try {
-        const { data, error } = await supabase
-            .from('sumo_sessions').select('*').eq('owner_email', req.user.email)
-            .order('created_at', { ascending: false });
-
-        if (error) throw error;
-        res.json(data);
-    } catch (error) {
-        console.error("List SUMO Sessions Error:", error);
-        res.status(500).json({ error: 'Failed to fetch sessions' });
-    }
-});
-
-
-// Manual Traffic Override (one shared state in the AI engine)
-app.post('/api/override', superOnly, async (req, res) => {
-    try {
-        const { junction_id, action } = req.body;
-        const aiResponse = await axios.post(`${process.env.AI_ENGINE_URL}/traffic/override`, {
-            junction_id,
-            action,
-            mode: 'MANUAL'
-        }, { headers: aiHeaders });
-        res.json(aiResponse.data);
-    } catch (error) {
-        console.error('Override Error:', error.message);
-        res.status(500).json({ error: 'Failed to apply override' });
     }
 });
 

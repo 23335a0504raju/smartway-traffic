@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { Navigate, Route, BrowserRouter as Router, Routes } from 'react-router-dom';
 import AccessGate from './components/Common/AccessGate';
 import { ToastProvider } from './components/Common/Toast';
@@ -14,9 +15,10 @@ import HistoryPage from './pages/HistoryPage';
 import LoginPage from './pages/LoginPage';
 import ProfilePage from './pages/ProfilePage';
 import SimulationPage from './pages/SimulationPage';
-import SumoHistoryPage from './pages/SumoHistoryPage';
-import SumoPage from './pages/SumoPage';
 import UsersPage from './pages/UsersPage';
+
+// loaded on demand: the 3D library is large
+const SignalSimPage = lazy(() => import('./pages/SignalSimPage'));
 
 const ProtectedLayout = () => {
   const { user, loading } = useAuth();
@@ -35,8 +37,7 @@ const App = () => (
           <Route element={<ProtectedLayout />}>
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/simulation" element={<SimulationPage />} />
-            <Route path="/sumo" element={<SumoPage />} />
-            <Route path="/sumo-history" element={<SumoHistoryPage />} />
+            <Route path="/signals" element={<Suspense fallback={null}><SignalSimPage /></Suspense>} />
             <Route path="/emergency" element={<EmergencyPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/analysis" element={<AnalysisPage />} />

@@ -4,7 +4,7 @@ import { useToast } from '../components/Common/Toast';
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Loading, Page, Panel, inputClass, usePagination } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { apiError, apiFetch } from '../lib/api';
-import { formatDateTime, isAnalyzing, locationOf, statusBadge, vehicleCounts } from '../lib/traffic';
+import { formatDateTime, isAnalyzing, locationOf, needsReview, statusBadge, vehicleCounts } from '../lib/traffic';
 
 const emptyForm = { file: null, pincode: '', city: '', state: '', country: 'India', road_name: '', address_line: '', email: '' };
 
@@ -88,6 +88,7 @@ const AnalysisPage = () => {
   const notify = useToast();
   const [videos, setVideos] = useState(null);
   const [error, setError] = useState(null);
+  const [checking, setChecking] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -121,6 +122,21 @@ const AnalysisPage = () => {
     }
   };
 
+  const recheck = async (video) => {
+    setChecking(video.id);
+    try {
+      const res = await apiFetch(`/api/videos/${video.id}/verify`, { method: 'POST' });
+      if (!res.ok) return notify(await apiError(res, 'Could not check the video'), 'error');
+      const { verification } = await res.json();
+      notify(verification.status === 'unavailable' ? 'Still could not check it, try later' : 'Video checked');
+      load();
+    } catch {
+      notify('Could not reach the server', 'error');
+    } finally {
+      setChecking(null);
+    }
+  };
+
   const { visible, pager } = usePagination(videos || [], 8);
 
   return (
@@ -144,9 +160,11 @@ const AnalysisPage = () => {
                             </div>
                             <div className="mt-1 text-xs text-muted">{locationOf(v)} · {formatDateTime(v.created_at)}{v.size_bytes ? ` · ${(v.size_bytes / 1048576).toFixed(1)} MB` : ''}</div>
                             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                              {v.analysis_summary?.verification?.reason && <p className="w-full text-muted">{v.analysis_summary.verification.reason}</p>}
                               {vehicleCounts(v.analysis_summary).map(([type, n]) => <span key={type} className="capitalize text-muted">{type} <b className="tabular-nums text-fg">{n}</b></span>)}
                             </div>
                           </div>
+                          {needsReview(v.analysis_summary) && <Button variant="secondary" size="sm" loading={checking === v.id} disabled={Boolean(checking)} onClick={() => recheck(v)}>Check again</Button>}
                           <Button variant="ghost" size="sm" onClick={() => remove(v)} aria-label={`Delete ${v.filename}`}><FiTrash2 size={16} /></Button>
                         </div>
                       ))}

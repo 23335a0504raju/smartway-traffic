@@ -2,7 +2,7 @@
 
 **Smart Way Traffic** is an intelligent, AI-powered traffic management system designed to analyze traffic flow in real-time, detect congestion, and identify emergency situations (accidents, fires, rollovers) using computer vision and Generative AI. 
 
-The system provides a comprehensive dashboard for city planners and traffic controllers, featuring live video analysis, forensic accident reporting via Google Gemini, and realistic traffic flow simulations using Eclipse SUMO.
+The system provides a comprehensive dashboard for city planners and traffic controllers, featuring live video analysis, forensic accident reporting via Google Gemini, and a 3D signal simulator that compares fixed signal timing with Webster's method.
 
 ---
 
@@ -11,7 +11,7 @@ The system provides a comprehensive dashboard for city planners and traffic cont
 *   **Real-Time Visualization**: Live video processing with YOLOv8 to track vehicle counts (Cars, Buses, Trucks, Motorcycles) and signal status.
 *   **AI-Powered Forensics**: Automated accident analysis using **Google Gemini 2.5 Flash**. Generates detailed HTML reports and SMS summaries for detected incidents (Fire, Rollovers, Collisions).
 *   **Intelligent Alerting**: Immediate multi-channel notifications via **Email (NodeMailer)** and **WhatsApp (Twilio)** when emergencies are detected.
-*   **Traffic Simulation**: Integration with **Eclipse SUMO** to simulate traffic scenarios and optimize signal timings.
+*   **Signal Simulator**: A four-way junction in 3D (three.js) with its own traffic model, Webster's method, and ambulance priority.
 *   **Historical Analytics**: Supabase (PostgreSQL) backend to store and visualize long-term traffic data and incident logs.
 
 ---
@@ -34,7 +34,6 @@ The system provides a comprehensive dashboard for city planners and traffic cont
 *   **Language**: Python 3.11+
 *   **Framework**: FastAPI
 *   **Models**: Ultralytics YOLOv8 (Tracking & Detection)
-*   **Simulation**: Eclipse SUMO (Traffic Control logic)
 *   **Streaming**: SSE (Server-Sent Events) for real-time frontend updates
 
 ---
@@ -43,10 +42,9 @@ The system provides a comprehensive dashboard for city planners and traffic cont
 
 ```text
 smartway-traffic/
-├── ai_engine/           # Python Service (YOLOv8 + SUMO + FastAPI)
+├── ai_engine/           # Python Service (YOLOv8 + FastAPI)
 │   ├── detector.py      # Core Computer Vision logic & Accident State Machine
-│   ├── main.py          # FastAPI Server & SSE Routes
-│   └── sumo_sim/        # SUMO Simulation Configs
+│   └── main.py          # FastAPI Server & SSE Routes
 ├── backend/             # Node.js Service (Express + Gemini + Supabase)
 │   ├── index.js         # API Endpoints & Forensic Report Generation
 │   └── schema.sql       # Database Schema

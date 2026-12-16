@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import {
-    FiActivity, FiAlertTriangle, FiArchive, FiBarChart2, FiBell, FiCpu, FiFileText, FiGrid,
+    FiActivity, FiAlertTriangle, FiBarChart2, FiBell, FiCpu, FiFileText, FiGrid,
     FiInfo, FiMenu, FiMoon, FiPlay, FiSun, FiUploadCloud, FiUsers, FiX,
 } from 'react-icons/fi';
 import { useAuth } from '../../context/AuthContext';
@@ -20,8 +20,7 @@ const groups = [
         { to: '/history', icon: FiFileText, label: 'Reports' },
     ] },
     { label: 'Simulation', items: [
-        { to: '/sumo', icon: FiCpu, label: 'SUMO simulator' },
-        { to: '/sumo-history', icon: FiArchive, label: 'SUMO history' },
+        { to: '/signals', icon: FiCpu, label: 'Signal simulator' },
     ] },
     { label: 'Project', items: [
         { to: '/users', icon: FiUsers, label: 'Users', superOnly: true },

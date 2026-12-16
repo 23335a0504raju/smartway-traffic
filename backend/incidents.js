@@ -18,6 +18,25 @@ export function needsAlert(summary) {
         || alerts.some((a) => /accident|fire(?!\s*(truck|engine))|rollover|overturn|collision/i.test(a) && !/\bno\b/i.test(a));
 }
 
+/**
+ * The vision model's verdict replaces whatever the motion rules (or the browser) said
+ * about an accident. Without a verdict nothing is claimed: the video needs review.
+ */
+export function applyVerdict(summary, verdict) {
+    const { accident_type, ACCIDENT, alerts, severity, emergency, verification, ...rest } = summary || {};
+    const confirmed = verdict.status === 'confirmed';
+    return {
+        ...rest,
+        emergency: confirmed,
+        accident_type: confirmed ? verdict.type : null,
+        ...(confirmed && { ACCIDENT: 1 }),
+        verification: verdict,
+    };
+}
+
+/** A verdict worth keeping; anything else is asked again. */
+export const isDecided = (verdict) => verdict?.status === 'confirmed' || verdict?.status === 'clear';
+
 /** `results` holds one true/false per channel that was actually tried. */
 export function deliveryStatus(results) {
     if (!results.length) return 'skipped';

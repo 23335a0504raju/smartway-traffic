@@ -4,7 +4,7 @@ import express from 'express';
 import { escapeHtml, snapshotName } from './security.js';
 
 /** Per 24 hours, for admins. The super admin has no limit. */
-export const DAILY_LIMITS = { upload: 5, report: 10, sumo: 5 };
+export const DAILY_LIMITS = { upload: 5, report: 10 };
 
 export const isSuper = (user) => user?.role === 'super_admin';
 
