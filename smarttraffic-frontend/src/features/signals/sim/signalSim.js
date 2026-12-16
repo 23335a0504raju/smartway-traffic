@@ -45,9 +45,9 @@ export function createSim({ flows, controller = 'fixed', plan = FIXED_PLAN, seed
         return [road, { road, next, mix: mixes[road] || MIX, vehicles: [], waiting: [], arrivals: [], arrival: null }];
     }));
     const sim = {
-        time: 0, flows: { ...flows }, controller, plan: { NS: plan.NS, EW: plan.EW }, priority, accident: null,
+        time: 0, flows: { ...flows }, planFlows: { ...flows }, controller, plan: { NS: plan.NS, EW: plan.EW }, priority, accident: null,
         signal: { axis: 'NS', stage: 'green', elapsed: 0 },
-        lanes, nextId: 1, finished: 0, delayFinished: 0, ambulanceDelays: [],
+        lanes, nextId: 1, finished: 0, delayFinished: 0, travelFinished: 0, stops: 0, maxQueue: 0, ambulanceDelays: [],
     };
     for (const lane of Object.values(lanes)) lane.arrival = gap(sim, lane);
     return sim;
@@ -64,6 +64,12 @@ export function setMix(sim, road, mix) {
 }
 
 export function setFlow(sim, road, flow) {
+    sim.planFlows[road] = flow;
+    changeDemand(sim, road, flow);
+}
+
+/** Traffic that changes without anyone re-planning for it. */
+export function changeDemand(sim, road, flow) {
     sim.flows[road] = flow;
     const lane = sim.lanes[road];
     lane.arrival = sim.time + gap(sim, lane);
@@ -117,13 +123,13 @@ export function observe(sim) {
         time: sim.time,
         // half a step of slack, so a 30 s green is 30 s despite rounding
         signal: { axis: sim.signal.axis, elapsed: sim.signal.elapsed + STEP / 2 },
-        flows: sim.flows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null, roads,
+        flows: sim.planFlows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null, roads,
     };
 }
 
 /** The green times in force, or null for a controller that has no plan. */
 export function activePlan(sim) {
-    return CONTROLLERS[sim.controller].plan({ flows: sim.flows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null });
+    return CONTROLLERS[sim.controller].plan({ flows: sim.planFlows, fixedPlan: sim.plan, blocked: sim.accident?.road ?? null });
 }
 
 /** Every ambulance still on its way, the one that has been there longest first. */
@@ -220,12 +226,18 @@ function stepLane(sim, lane) {
         v.v = Math.max(0, v.v + v.a * STEP);
         v.s += v.v * STEP;
         if (v.stoppedAt === undefined && v.v < QUEUED_BELOW && v.s <= STOP_LINE + 1) v.stoppedAt = sim.time;
+        // a stop counts again only after getting properly moving
+        if (!v.halted && v.v < 0.5) {
+            v.halted = true;
+            sim.stops++;
+        } else if (v.halted && v.v > 3) v.halted = false;
     }
     while (lane.vehicles.length && lane.vehicles[0].s >= PATH_END) {
         const v = lane.vehicles.shift();
         const delay = Math.max(0, sim.time - v.arrived - PATH_END / v.speed);
         sim.finished++;
         sim.delayFinished += delay;
+        sim.travelFinished += sim.time - v.arrived;
         if (v.type === 'ambulance') sim.ambulanceDelays.push(delay);
     }
 }
@@ -238,9 +250,13 @@ export function advance(sim, seconds) {
         if (sim.accident && sim.time >= sim.accident.until) clearAccident(sim);
         stepSignal(sim);
         for (const road of ROADS) stepLane(sim, sim.lanes[road]);
+        if (i % 10 === 0) sim.maxQueue = Math.max(sim.maxQueue, ...ROADS.map((road) => queueOn(sim.lanes[road])));
     }
     sim.time = Math.round(sim.time * 10) / 10;
 }
+
+/** Vehicles standing before the stop line, or still waiting to get onto the road. */
+const queueOn = (lane) => lane.waiting.length + lane.vehicles.filter((v) => v.s <= STOP_LINE + 1 && v.v < QUEUED_BELOW).length;
 
 /**
  * Average delay counts every vehicle that has arrived, including those still queued,
@@ -250,15 +266,28 @@ export function stats(sim) {
     let delay = sim.delayFinished;
     let count = sim.finished;
     const queues = {};
+    const emergency = [...sim.ambulanceDelays];
     for (const road of ROADS) {
         const lane = sim.lanes[road];
         for (const v of [...lane.vehicles, ...lane.waiting]) {
-            delay += Math.max(0, sim.time - v.arrived - v.s / v.speed);
+            const waited = Math.max(0, sim.time - v.arrived - v.s / v.speed);
+            delay += waited;
             count++;
+            if (v.type === 'ambulance') emergency.push(waited);
         }
-        queues[road] = lane.waiting.length + lane.vehicles.filter((v) => v.s <= STOP_LINE + 1 && v.v < 2).length;
+        queues[road] = queueOn(lane);
     }
-    return { wait: count ? delay / count : 0, passed: sim.finished, queues };
+    return {
+        wait: count ? delay / count : 0,
+        passed: sim.finished,
+        arrived: count,
+        travel: sim.finished ? sim.travelFinished / sim.finished : null,
+        stops: count ? sim.stops / count : 0,
+        maxQueue: sim.maxQueue,
+        throughput: sim.time ? (sim.finished * 3600) / sim.time : 0,
+        emergencyWait: emergency.length ? emergency.reduce((a, b) => a + b, 0) / emergency.length : null,
+        queues,
+    };
 }
 
 /** Runs the same traffic under every controller. */
