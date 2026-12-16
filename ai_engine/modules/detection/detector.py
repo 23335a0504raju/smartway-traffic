@@ -1,11 +1,17 @@
 from ultralytics import YOLO
+from ultralytics.utils import nms
 import cv2
 import numpy as np
 import os
+import sys
 import torch
 
 # More threads cost memory and do not help on a fraction of a CPU.
 torch.set_num_threads(int(os.environ.get("TORCH_THREADS", "1")))
+
+# Above 128 candidate boxes (busy frames) ultralytics loads torchvision just to merge
+# overlaps, costing about 90 MB of the 512 MB server. Its own routine gives the same result.
+nms.TORCHVISION_NMS_MIN = sys.maxsize
 
 # A tracked vehicle is counted once it has been in view for more than this many
 # video frames. The live view and the upload analysis both use it.
