@@ -75,6 +75,7 @@ smartway-traffic/
 cd backend && node --test
 cd ai_engine && python -m unittest
 cd smarttraffic-frontend && npm test
+cd smarttraffic-frontend && npm run benchmark   # rewrites docs/benchmark.md
 ```
 
 ---
@@ -92,6 +93,8 @@ Create a **private** storage bucket named `media`.
 Copy each `.env.example` to `.env` (in `backend/`, `ai_engine/` and `smarttraffic-frontend/`) and fill it in.
 `AI_SHARED_SECRET` must be the same in the backend and the AI engine. The service role key belongs
 only on the two servers, never in the frontend.
+
+Settings and HTTP routes are listed in [docs/API.md](docs/API.md).
 
 ### 3. Run, in three terminals
 ```bash
@@ -114,6 +117,15 @@ cd smarttraffic-frontend && npm install && npm run dev # http://localhost:5173
    junction. "Traffic from a video" loads
    a counted direction into one road (rate, vehicle mix, data quality). A road can be closed only for a
    video whose accident was confirmed, and only when you tick the box. This is a scenario, not live control.
+
+---
+
+## Deploying
+
+The frontend runs on Vercel, the backend and AI engine on Render. Pushing `main` deploys. On Render's free
+plan the AI engine has 512 MB and a fraction of a CPU: it sleeps when idle, the first request after that
+can take about a minute, it handles one video at a time, and counting takes far longer than on a laptop.
+Uploads are limited to 50 MB and counting to the first 3 minutes of a video.
 
 ---
 

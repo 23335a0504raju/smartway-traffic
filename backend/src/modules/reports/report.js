@@ -37,12 +37,6 @@ export function makeReportWriter(env) {
         let aiReport = "AI Report not generated (Missing Key or Snapshot)";
         let smsSummary;
 
-        // DEBUGGING LOGS
-        console.log("--- Analysis Request Debug ---");
-        console.log("Has API Key:", !!process.env.OPENROUTER_API_KEY);
-        console.log("Snapshot Path:", snapshot_path);
-        console.log("File Exists:", snapshot_path ? fs.existsSync(snapshot_path) : "N/A");
-
         // --- Google Gemini Integration ---
         if (env.GEMINI_API_KEY) {
             try {
