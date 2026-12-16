@@ -5,7 +5,7 @@ import { AnalyticsPage, DashboardPage } from '../features/analytics';
 import { AccessGate, ApprovePage, AuthProvider, LoginPage, ProfilePage, UsersPage, useAuth } from '../features/auth';
 import { AlertsPage, EmergencyPage, HistoryPage } from '../features/incidents';
 import { SimulationPage } from '../features/live-detection';
-import { SignalSimPage } from '../features/signals';
+import { ComparePage, SignalSimPage } from '../features/signals';
 import { AnalysisPage } from '../features/videos';
 import { ToastProvider } from '../shared/Toast';
 import AppLayout from './AppLayout';
@@ -28,6 +28,7 @@ const App = () => (
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/simulation" element={<SimulationPage />} />
             <Route path="/signals" element={<Suspense fallback={null}><SignalSimPage /></Suspense>} />
+            <Route path="/compare" element={<Suspense fallback={null}><ComparePage /></Suspense>} />
             <Route path="/emergency" element={<EmergencyPage />} />
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/analysis" element={<AnalysisPage />} />

@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Card, EmptyState, ErrorState, Loading, Page, Panel, Segmented, Stat } from '../../shared/ui';
 import { supabase } from '../../shared/supabaseClient';
+import { apiFetch } from '../../shared/api';
+import { useAuth } from '../auth';
+import { SATURATION, loadHistory } from '../signals';
+import { AccidentRecords, Congestion, Experiments } from './Records';
 import { formatDate, sumCounts, vehicleCounts } from '../../shared/traffic';
 
 const tick = { fontSize: 11, fill: 'var(--muted)' };
@@ -21,18 +25,25 @@ const PerDay = ({ data, dataKey, name, color }) => (
 );
 
 const AnalyticsPage = () => {
+  const { user } = useAuth();
+  const [history] = useState(() => loadHistory(window.localStorage, user?.email));
+  const [videos, setVideos] = useState([]);
   const [logs, setLogs] = useState(null);
   const [error, setError] = useState(null);
   const [range, setRange] = useState(() => ({ days: 30, since: cutoff(30) }));
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.from('traffic_logs')
-      .select('vehicle_count, emergency_detected, analysis_data, created_at').order('created_at', { ascending: true });
+      .select('video_id, vehicle_count, emergency_detected, analysis_data, created_at').order('created_at', { ascending: true });
     if (error) return setError('Could not load analytics.');
     setError(null);
     setLogs(data);
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    // counted traffic is optional here: without it the other figures still show
+    apiFetch('/api/videos').then((res) => (res.ok ? res.json() : [])).then(setVideos).catch(() => {});
+  }, []);
 
   const rows = (logs || []).filter((l) => new Date(l.created_at) >= range.since);
   const days = new Map();
@@ -81,6 +92,13 @@ const AnalyticsPage = () => {
                 </div>
               </>
             )}
+      {logs && (
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          <AccidentRecords logs={rows} />
+          <Congestion videos={videos.filter((v) => new Date(v.created_at) >= range.since)} capacity={SATURATION} />
+          <div className="lg:col-span-2"><Experiments history={history} /></div>
+        </div>
+      )}
     </Page>
   );
 };

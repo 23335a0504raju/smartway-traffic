@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { FiPause, FiPlay, FiRotateCcw } from 'react-icons/fi';
 import JunctionScene from './scene/JunctionScene';
 import VideoSource from './VideoSource';
+import JunctionStatus from './JunctionStatus';
 import { Badge, Button, Card, Page, Panel, Segmented } from '../../shared/ui';
 import { apiError, apiFetch } from '../../shared/api';
 import { useAuth } from '../auth';
 import {
-    ACCIDENT_SECONDS, ALL_RED, AXIS, CONTROLLERS, ROADS, YELLOW, activePlan, addAccident, addAmbulance, ambulances, clearAccident, compare, createSim,
+    ACCIDENT_SECONDS, ALL_RED, AXIS, CONTROLLERS, ROADS, YELLOW, activePlan, addAccident, addAmbulance, ambulances, clearAccident, compare, createSim, lightFor, observe,
     priorityAxis, setFlow, setMix, stats, websterPlan,
 } from './sim/signalSim';
 import { MAX_GREEN, MAX_WAIT, MIN_GREEN } from './controllers';
@@ -20,6 +21,13 @@ const snapshot = (sim) => ({
     ...stats(sim), time: sim.time, signal: { ...sim.signal }, priority: priorityAxis(sim),
     plan: activePlan(sim), accident: sim.accident && { ...sim.accident },
     ambulances: ambulances(sim), ambulancesThrough: sim.ambulanceDelays,
+    roads: observe(sim).roads,
+    lights: Object.fromEntries(ROADS.map((road) => [road, lightFor(sim, road)])),
+    types: Object.fromEntries(ROADS.map((road) => {
+        const counts = {};
+        for (const v of [...sim.lanes[road].vehicles, ...sim.lanes[road].waiting]) counts[v.type] = (counts[v.type] || 0) + 1;
+        return [road, counts];
+    })),
 });
 
 /** A new simulation of the scenario: road traffic, vehicle mix and any closed road. */
@@ -156,6 +164,8 @@ const SignalSimPage = () => {
                         </div>
                     </Card>
 
+                    <JunctionStatus roads={now.roads} lights={now.lights} types={now.types} closed={accident?.road} />
+
                     <Panel title="The three controllers compared" description={`Simulated. Average wait per vehicle over 15 minutes, same arrivals for all${scenario.blocked ? `, ${scenario.blocked.road} road closed throughout and its stuck vehicles included` : ''}`} bodyClassName="p-0">
                         <table className="w-full text-sm">
                             <thead className="text-left text-xs text-muted">
@@ -181,13 +191,13 @@ const SignalSimPage = () => {
                             {webster.overloaded ? 'This is more traffic than the junction can carry, so queues keep growing under any timing.'
                                 : lead <= 0.5 ? `${CONTROLLERS[best].label} and ${CONTROLLERS[others[0]].label} do about equally well with this traffic.`
                                     : `${CONTROLLERS[best].label} waits least in this run${best !== 'fixed' && gain > 0 ? `, ${gain}% less than fixed time` : ''}.`}
-                            {' '}One run of one traffic pattern is not proof that a controller is better.
+                            {' '}One run of one traffic pattern is not proof that a controller is better; see <Link to="/compare" className="underline">Compare controllers</Link>.
                         </p>
                     </Panel>
                 </div>
 
                 <div className="space-y-3">
-                    <Panel title="On screen now">
+                    <Panel title="On screen now" description={`Simulated. Control: ${CONTROLLERS[mode].label}`}>
                         <dl className="grid grid-cols-2 gap-3 text-sm">
                             <div><dt className="text-xs text-muted">Average wait</dt><dd className="text-2xl font-semibold tabular-nums">{now.wait.toFixed(1)}s</dd></div>
                             <div><dt className="text-xs text-muted">Passed</dt><dd className="text-2xl font-semibold tabular-nums">{now.passed}</dd></div>

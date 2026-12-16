@@ -21,6 +21,7 @@ const groups = [
     ] },
     { label: 'Simulation', items: [
         { to: '/signals', icon: FiCpu, label: 'Signal simulator' },
+        { to: '/compare', icon: FiBarChart2, label: 'Compare controllers' },
     ] },
     { label: 'Project', items: [
         { to: '/users', icon: FiUsers, label: 'Users', superOnly: true },
