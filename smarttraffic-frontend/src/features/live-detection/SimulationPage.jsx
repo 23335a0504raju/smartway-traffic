@@ -231,9 +231,12 @@ const SimulationPage = () => {
     const running = status === 'running';
     const pairs = toPairs(vehicleCounts);
     const flagged = finalCounts && (finalCounts._emergency || finalCounts._accident_type || finalCounts.ACCIDENT > 0);
+    const seenNothing = finalCounts && sumCounts(toPairs(finalCounts)) === 0;
     let outcome = flagged
         ? { tone: 'bg-warning-soft text-warning', text: 'Possible incident. Saving checks it with AI.' }
-        : { tone: 'bg-surface-2 text-fg', text: 'Nothing suspicious seen. Saving checks it with AI.' };
+        : seenNothing
+            ? { tone: 'bg-warning-soft text-warning', text: 'No vehicles were recognised in this footage, so the model could not judge it. This is not a sign that the road is clear. Saving still has the video checked by AI for an accident.' }
+            : { tone: 'bg-surface-2 text-fg', text: 'Nothing suspicious seen by the model. Saving checks it with AI.' };
     if (verdict) {
         outcome = {
             confirmed: { tone: 'bg-danger-soft text-danger', text: `Accident confirmed: ${verdict.type?.toLowerCase()}${verdict.severity ? `, ${verdict.severity.toLowerCase()} severity` : ''}. ${verdict.reason}` },
